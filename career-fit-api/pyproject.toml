@@ -34,6 +34,7 @@ dependencies = [
     "python-json-logger>=2.0",
     "tenacity>=8.2",
     "apscheduler>=3.10",
+    "pypdf>=6.21.1",
 ]
 
 [project.optional-dependencies]

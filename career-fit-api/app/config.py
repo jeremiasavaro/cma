@@ -12,6 +12,7 @@ Usage:
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -65,10 +66,19 @@ class Settings(BaseSettings):
     LLM_PROVIDER: str = "groq"  # groq, openai, anthropic, local
     LLM_API_KEY: str = ""  # Required in .env
     LLM_BASE_URL: str = "https://api.groq.com/openai/v1"
-    LLM_MODEL: str = "llama-3.1-70b-versatile"
+    LLM_MODEL: str = "openai/gpt-oss-120b"  # llama-3.x-70b-versatile were shut down by Groq
     LLM_TEMPERATURE: float = 0.1  # Low = more deterministic
-    LLM_MAX_TOKENS: int = 4000
-    LLM_TIMEOUT: float = 60.0
+    # Headroom for reasoning models: their hidden reasoning tokens count against this budget.
+    LLM_MAX_TOKENS: int = 8000
+    LLM_TIMEOUT: float = 60.0  # Seconds per HTTP attempt
+    # Seconds for one call including all retries and waits. Keep it >= LLM_TIMEOUT, otherwise
+    # the per-attempt timeout is capped by this budget anyway.
+    LLM_TOTAL_TIMEOUT: float = 120.0
+
+    # =========================================================================
+    # CV - Input limits for CV extraction
+    # =========================================================================
+    CV_MAX_CHARS: int = Field(50_000, gt=0)  # Reject longer CVs before spending LLM tokens
 
     # =========================================================================
     # EMBEDDINGS - Local (sentence-transformers), no API key
