@@ -85,3 +85,81 @@ Este script es solo la "cáscara" de línea de comandos. Los detalles del pipeli
 (reintentos HTTP, normalización defensiva, upsert idempotente, savepoints,
 snapshots) están documentados en el
 [README de ingestion](../app/ingestion/README.md).
+
+## extract_profile.py - Prueba manual de extracción de perfil desde un CV
+
+**Qué hace:** lee tu CV (un `.pdf` o un `.txt`), le manda el texto al modelo de
+lenguaje (Groq) y te muestra el **perfil estructurado** que sale: seniority,
+skills, experiencia, educación, idiomas y roles. Es una prueba rápida ("smoke
+test") para ver cómo anda el pipeline de extracción de
+[`app/services/cv/`](../app/services/cv/README.md) con un CV real.
+
+```
+Archivo (.pdf/.txt) → texto → CVExtractor → LLM (Groq) → perfil → (normaliza skills) → pantalla
+```
+
+El script solo extrae el texto del archivo, arma las piezas y muestra el
+resultado. La lógica real vive en `app/services/cv/` y `app/services/llm/`.
+
+### Uso
+
+```bash
+uv run python scripts/extract_profile.py ARCHIVO [--json] [-v]
+```
+
+| Opción | Qué hace | Default |
+|--------|----------|---------|
+| `ARCHIVO` | Ruta al CV, `.pdf` o `.txt` (otras extensiones se rechazan) | — |
+| `--json` | Imprime el perfil completo como JSON (en vez del resumen) | resumen legible |
+| `-v`, `--verbose` | Logging en nivel DEBUG | INFO |
+
+### Ejemplos
+
+```bash
+# Resumen legible de tu CV en PDF
+uv run python scripts/extract_profile.py cv/cv.pdf
+
+# Perfil completo en JSON, guardado en un archivo (los logs van a stderr, no ensucian el JSON)
+uv run python scripts/extract_profile.py cv/cv.pdf --json > profile.json
+
+# Con un CV en texto plano y logs detallados
+uv run python scripts/extract_profile.py cv/cv.txt -v
+```
+
+El **resumen** muestra: seniority, cantidad de skills / experiencias / estudios /
+idiomas, los nombres de las skills, los roles y el uso de tokens (prompt,
+completion y total). **No** imprime el texto del CV.
+
+### Qué necesita
+
+- **Un `.env` con `LLM_API_KEY`** (clave gratuita en
+  [console.groq.com](https://console.groq.com)). Sin clave, el script termina
+  con un mensaje que te lo explica.
+- **Un modelo válido** en `LLM_MODEL` (por defecto `openai/gpt-oss-120b`). Si
+  Groq da de baja un modelo, hay que cambiarlo en el `.env`.
+- **La base de datos levantada es opcional.** Con la base, las skills se
+  normalizan contra la taxonomía de la tabla `skills` (por ejemplo "py" →
+  "Python"). Sin base, el script avisa con un warning y sigue: las skills
+  quedan limpias y sin duplicados, pero **sin** compararse con la taxonomía.
+  Si corrés fuera de Docker, apuntá `DATABASE_URL` a `localhost` (ver la
+  sección de `ingest.py` más arriba).
+- Solo se lee el texto del PDF: un PDF que es una foto escaneada (sin texto
+  seleccionable) se rechaza con un mensaje claro.
+
+### Errores comunes
+
+| Mensaje | Qué hacer |
+|---------|-----------|
+| `LLM_API_KEY is not set` | Agregar la clave al `.env` |
+| La respuesta del modelo "se cortó" | Subir `LLM_MAX_TOKENS` en el `.env` (por ejemplo 12000) |
+| Rate limit con tiempo de espera | Esperar los segundos indicados y reintentar |
+
+El código de salida es 0 si todo salió bien y 1 si algo falló (los errores van a
+stderr).
+
+### Privacidad
+
+**El texto de tu CV viaja a Groq** (servidor de un tercero) para poder
+extraerlo. No uses este script con CVs de otras personas sin su permiso. El
+script y el extractor solo registran longitudes y cantidades en los logs, nunca
+el contenido del CV.
