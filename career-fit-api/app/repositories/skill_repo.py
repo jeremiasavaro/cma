@@ -27,3 +27,10 @@ class SkillRepository(BaseRepository[Skill]):
             select(Skill).where(Skill.is_active.is_(True)).limit(limit).offset(offset)
         )
         return list(result.scalars().all())
+
+    async def list_active_names(self) -> list[str]:
+        """Fetch every active canonical skill name, sorted (the taxonomy dictionary)."""
+        result = await self.session.execute(
+            select(Skill.name).where(Skill.is_active.is_(True)).order_by(Skill.name)
+        )
+        return list(result.scalars().all())
