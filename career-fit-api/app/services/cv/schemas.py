@@ -1,22 +1,17 @@
-"""
-CV Schemas - Structured profile extracted from a raw CV.
-
-These are internal service-layer models (not API request/response schemas).
-CVExtractor.extract() returns a UserProfile built from these pieces.
-"""
+"""Internal models for the structured profile extracted from a CV (not API schemas)."""
 
 import math
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.services.cv.normalizer import strip_control_chars
 
-# Single source of truth for the seniority scale (the LLM schema enum derives from it).
+# Single source of truth for the seniority scale.
 Seniority = Literal["junior", "mid", "senior", "lead"]
+ALLOWED_SENIORITY: tuple[str, ...] = get_args(Seniority)
 
-# Upper bound for Skill.years_experience. json.loads turns "1e999" into inf without
-# calling parse_constant, so the model itself must make sure inf can never get through.
+# Upper bound for Skill.years_experience (also guards against "1e999" parsing to inf).
 MAX_SKILL_YEARS = 100
 
 
@@ -30,13 +25,7 @@ def _strip_controls(value: str | list[str] | None) -> str | list[str] | None:
 
 
 class _CleanStrings(BaseModel):
-    """Base for models built from untrusted (LLM) output.
-
-    Every str / list[str] / str | None field is stripped of control characters
-    after type validation. JSON "\\u0000" escapes are schema-valid, and
-    Postgres (asyncpg) rejects NUL, so cleaning here protects every caller
-    that later stores a profile, not just CVExtractor.
-    """
+    """Base for models built from LLM output: strips control characters (NUL) from text fields."""
 
     @field_validator("*", mode="after")
     @classmethod
@@ -62,12 +51,7 @@ class Skill(_CleanStrings):
     @field_validator("years_experience", mode="before")
     @classmethod
     def _out_of_range_years_become_none(cls, value: object) -> object:
-        """Degrade to None instead of failing: inf/NaN, negatives and > MAX_SKILL_YEARS.
-
-        One absurd number should not throw away a whole profile (same philosophy as
-        the seniority fallback). Non-finite values can therefore never propagate.
-        Values that are not numbers at all are left for Pydantic to reject.
-        """
+        """Turn inf/NaN, negatives and values above MAX_SKILL_YEARS into None."""
         if isinstance(value, str):
             try:
                 value = float(value)
@@ -105,11 +89,7 @@ class Education(_CleanStrings):
 
 
 class UserProfile(_CleanStrings):
-    """Structured profile extracted from a CV.
-
-    Produced by CVExtractor.extract() and consumed by downstream services
-    (MatchingScorer, SalaryEstimator, RecommendationEngine).
-    """
+    """Structured profile extracted from a CV, returned by CVExtractor.extract()."""
 
     skills: list[Skill] = Field(default_factory=list)
     experience: list[ExperienceRecord] = Field(default_factory=list)

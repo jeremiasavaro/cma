@@ -7,9 +7,16 @@ educación, seniority, ...). **No guarda nada en la base de datos**: eso es la s
 
 | Archivo | Para qué sirve |
 |---------|----------------|
-| `extractor.py` | `CVExtractor`: orquesta todo (validar → LLM → validar respuesta → normalizar) |
+| `extractor.py` | ¿Quién coordina? `CVExtractor`: validar entrada → LLM → validar respuesta → normalizar |
+| `extraction_schema.py` | ¿Qué formato le pido al LLM? `CV_EXTRACTION_SCHEMA` (el JSON schema que se manda a Groq) |
+| `postprocess.py` | ¿Cómo limpio lo que devolvió el LLM? Seniority válido, topes de tamaño, juntar skills duplicadas |
+| `errors.py` | ¿Qué errores puede lanzar? `CVExtractionError`, `CVInputError`, `CVTooLongError` |
 | `normalizer.py` | `SkillNormalizer`: traduce nombres de skills sueltos al nombre canónico de la tabla `skills` |
-| `schemas.py` | Los modelos Pydantic: `UserProfile`, `Skill`, `ExperienceRecord`, `Education` (más `Seniority`, la única fuente de verdad de la escala de seniority) |
+| `schemas.py` | Los modelos Pydantic: `UserProfile`, `Skill`, `ExperienceRecord`, `Education` (más `Seniority` y `ALLOWED_SENIORITY`, la única fuente de verdad de la escala de seniority) |
+| `__init__.py` | Reexporta lo público: `from app.services.cv import CVExtractor, UserProfile, ...` |
+
+Regla del proyecto: un archivo, una responsabilidad; docstrings cortos que dicen *qué hace* la
+unidad. La explicación de fondo vive acá, no en el código.
 
 ## Flujo
 
@@ -28,8 +35,10 @@ CV (texto)
 ## Decisiones importantes
 
 - **Schema escrito a mano** (`CV_EXTRACTION_SCHEMA`): el modo estricto de Groq necesita un formato
-  muy específico y el que genera Pydantic no lo cumple. Un test verifica que sus campos coincidan
-  con los de `UserProfile`, así no se desincronizan.
+  muy específico (todas las claves en `required`, `additionalProperties: false`, sin `$ref` ni
+  `default`) y el que genera Pydantic (`model_json_schema()`) usa `anyOf`/`$defs`/`default`, así que
+  no lo cumple. Un test verifica que sus campos coincidan con los de `UserProfile`, así no se
+  desincronizan.
 - **Defensa contra prompt injection**: el prompt le dice al modelo que el CV son *datos* y no
   instrucciones, y lo encierra entre `<cv_text>...</cv_text>`. Si el CV trae un `</cv_text>`
   propio se neutraliza para que no pueda "salirse" del bloque.
@@ -43,13 +52,26 @@ CV (texto)
   nombres de skills. Está en los modelos y no en el extractor para proteger a cualquier código
   que los use después (ej. al guardar perfiles en 14.E). Tabs y saltos de línea se conservan.
 - **Seniority inválido → `"mid"`**: si el modelo devuelve algo fuera de
-  `junior/mid/senior/lead`, no se descarta todo el perfil; se usa `"mid"` (valor neutro) y se
-  deja un warning en el log.
+  `junior/mid/senior/lead` (por ejemplo "Mid-Level"), no se descarta todo el perfil: seniority es un
+  campo entre muchos y fallar por eso tiraría un buen perfil. Se usa `"mid"` (el punto medio de la
+  escala) y se deja un warning en el log.
 - **Respuesta que no cumple `UserProfile`** → `CVExtractionError`. El mensaje dice *qué campo*
   falló, pero nunca incluye valores (podrían ser datos personales).
 - **Topes con aviso**: si algún tope recorta la respuesta del LLM se loguea un warning con
   cantidades (nunca contenido).
 - **Privacidad**: nunca se loguea el texto del CV ni el perfil; solo largos y cantidades.
+
+## Dónde está cada paso de la limpieza (`postprocess.py`)
+
+- `coerce_seniority`: deja el seniority en minúsculas o cae a `"mid"`.
+- `cap_profile_lists`: topes para experiencia (30), educación (15) y roles/idiomas/industrias (30
+  c/u). Son defensas contra una respuesta enorme del LLM (que no es de confianza).
+- `normalize_profile_skills`: normaliza nombres, junta duplicados (se queda con más años) y
+  **recién después** aplica el tope de 50 skills; así los duplicados y vacíos no desplazan skills
+  distintas. Hace lo mismo con `skills_used` de cada trabajo (tope 30). El tope de skills (50)
+  coincide con el de ingesta (`_MAX_SKILLS_PER_JOB`).
+- La normalización se guarda en memoria por nombre, así que procesar la respuesta completa del LLM
+  sigue siendo barato.
 
 ## Errores
 
