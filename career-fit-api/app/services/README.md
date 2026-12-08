@@ -20,7 +20,8 @@ Estado actual:
 |----------|--------|---------------|
 | `llm/` — cliente de LLM (Groq), reintentos, lectura de respuestas, errores, prompts | Implementado | [llm/README.md](llm/README.md) |
 | `cv/` — extracción de perfil desde un CV y normalización de skills | Implementado | [cv/README.md](cv/README.md) |
-| `matching/`, `salary/`, `recommendations/`, `market/` | Pendiente | ver abajo |
+| `matching/`, `salary/`, `recommendations/` | Pendiente | ver abajo |
+| `market/` — recorte de mercado: ofertas recientes y demanda de skills para un rol | Implementado | [market/README.md](market/README.md) |
 
 Flujo ya disponible: **CV (texto) → prompt → Groq → JSON validado → `UserProfile`**.
 Guardar ese perfil en la base de datos todavía no está hecho (subfase 14.E).
