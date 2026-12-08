@@ -8,15 +8,10 @@ from typing import Any, get_args
 import httpx
 import pytest
 
-from app.services.cv.extractor import (
-    CV_EXTRACTION_SCHEMA,
-    MAX_EXPERIENCE,
-    MAX_SKILLS,
-    CVExtractionError,
-    CVExtractor,
-    CVInputError,
-    CVTooLongError,
-)
+from app.services.cv.errors import CVExtractionError, CVInputError, CVTooLongError
+from app.services.cv.extraction_schema import CV_EXTRACTION_SCHEMA
+from app.services.cv.extractor import CVExtractor
+from app.services.cv.postprocess import MAX_EXPERIENCE, MAX_SKILLS
 from app.services.cv.schemas import Education, ExperienceRecord, Skill, UserProfile
 from app.services.llm.client import LLMClient
 from app.services.llm.prompts import build_cv_extraction_prompt
@@ -180,7 +175,7 @@ async def test_nul_stripping_counts_toward_length_limit() -> None:
 async def test_skill_list_is_capped(caplog: pytest.LogCaptureFixture) -> None:
     many = [{"name": f"Skill{i:03d}", "years_experience": None} for i in range(MAX_SKILLS + 40)]
     extractor, _ = make_extractor(llm_profile(skills=many), taxonomy=[])
-    with caplog.at_level(logging.WARNING, logger="app.services.cv.extractor"):
+    with caplog.at_level(logging.WARNING, logger="app.services.cv.postprocess"):
         profile = await extractor.extract("cv")
     assert len(profile.skills) == MAX_SKILLS
     assert f"{MAX_SKILLS + 40} skills" in caplog.text  # counts only

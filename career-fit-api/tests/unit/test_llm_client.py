@@ -12,17 +12,16 @@ from typing import Any
 import httpx
 import pytest
 
-from app.services.llm.client import (
-    MAX_ATTEMPTS,
-    MAX_RESPONSE_BYTES,
-    MAX_RETRY_AFTER_SECONDS,
+from app.services.llm.client import LLMClient
+from app.services.llm.errors import (
     LLMAPIError,
-    LLMClient,
     LLMConfigurationError,
     LLMResponseError,
     LLMTransientError,
     LLMTruncatedError,
 )
+from app.services.llm.parsing import MAX_RESPONSE_BYTES
+from app.services.llm.retry import MAX_ATTEMPTS, MAX_RETRY_AFTER_SECONDS
 
 MESSAGES = [{"role": "user", "content": "hello"}]
 SCHEMA = {
