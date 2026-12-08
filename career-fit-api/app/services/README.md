@@ -18,7 +18,7 @@ Estado actual:
 
 | Servicio | Estado | Documentación |
 |----------|--------|---------------|
-| `llm/` — cliente de LLM (Groq), prompts | Implementado | [llm/README.md](llm/README.md) |
+| `llm/` — cliente de LLM (Groq), reintentos, lectura de respuestas, errores, prompts | Implementado | [llm/README.md](llm/README.md) |
 | `cv/` — extracción de perfil desde un CV y normalización de skills | Implementado | [cv/README.md](cv/README.md) |
 | `matching/`, `salary/`, `recommendations/`, `market/` | Pendiente | ver abajo |
 

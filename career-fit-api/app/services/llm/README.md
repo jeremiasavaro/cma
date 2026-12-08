@@ -8,9 +8,16 @@ Hoy usamos **Groq** (API compatible con OpenAI); mañana se podría cambiar sin 
 
 | Archivo | Para qué sirve |
 |---------|----------------|
-| `client.py` | `LLMClient`: manda la pregunta a Groq, reintenta si falla, devuelve texto o un dict |
+| `client.py` | ¿Cómo hablo con Groq? `LLMClient`: abre/cierra la conexión, arma el pedido, lo envía y devuelve texto o un dict |
+| `retry.py` | ¿Cuándo y cuánto reintento? Qué errores se reintentan, cuántas veces y cuánto se espera |
+| `parsing.py` | ¿Cómo leo lo que respondió el proveedor? Cuerpo HTTP (con tope de tamaño), JSON estricto, header `retry-after`, tokens usados, mensaje de error |
+| `errors.py` | ¿Qué errores puede lanzar? La jerarquía `LLMError` y sus subclases |
 | `prompts.py` | Los textos (prompts) que se le mandan al modelo |
 | `schemas.py` | Formas de datos internas (`TokenUsage`, `CompletionResponse`, `StructuredResult`, ...) |
+| `__init__.py` | Reexporta `LLMClient`, los errores y los schemas públicos: `from app.services.llm import LLMClient` |
+
+Regla del proyecto: un archivo, una responsabilidad; docstrings cortos que dicen *qué hace* la
+unidad. La explicación de fondo vive acá, no en el código.
 
 ## Flujo completo (CV → perfil)
 
@@ -63,7 +70,7 @@ La clave se revisa **al momento de llamar**, no al importar. Así la app, los te
 
 | Situación | Qué hace el cliente | Excepción |
 |-----------|--------------------|-----------|
-| 429 (límite de uso), 500, 502, 503, timeout, error de red (`ConnectError`, `ReadTimeout`, ...) | Reintenta hasta 4 veces o hasta agotar `LLM_TOTAL_TIMEOUT`, con espera exponencial + aleatoriedad; respeta el header `retry-after` como mínimo | `LLMTransientError` si se agotan los intentos o el tiempo |
+| 429 (límite de uso), 500, 502, 503, timeout, error de red (`ConnectError`, `ReadTimeout`, ...) | Reintenta hasta 4 intentos en total (3 reintentos) o hasta agotar `LLM_TOTAL_TIMEOUT`, con espera exponencial + aleatoriedad; respeta el header `retry-after` como mínimo | `LLMTransientError` si se agotan los intentos o el tiempo |
 | 429 con `retry-after` mayor a 60 s | **No espera ni reintenta**: falla enseguida | `LLMTransientError` con `.retry_after` (segundos pedidos) |
 | Otro error de `httpx` | No reintenta | `LLMAPIError` |
 | 401 (clave inválida), 400 (request mala), otros 4xx | **No** reintenta | `LLMAPIError` |
@@ -73,6 +80,44 @@ La clave se revisa **al momento de llamar**, no al importar. Así la app, los te
 
 Todas heredan de `LLMError`: ningún error crudo de `httpx` sale del cliente. Los mensajes de error **no** incluyen la clave ni el contenido que
 el modelo generó (puede contener datos del CV).
+
+## Detalles de diseño
+
+**Contrato de Groq que usa el cliente** (verificado con la documentación oficial):
+
+- `POST {LLM_BASE_URL}/chat/completions` con `Authorization: Bearer <clave>`.
+- `max_completion_tokens` limita la generación (`max_tokens` está deprecado).
+- Structured outputs: `response_format={"type": "json_schema", ...}` con `"strict": true`.
+- Límite de uso: HTTP 429 con header `retry-after` (segundos).
+- Errores: `{"error": {"message": ..., "type": ...}}`.
+
+**Presupuesto de tiempo** (`retry.py` + `client.py`):
+
+- Cada intento HTTP está limitado por `LLM_TIMEOUT` y toda la llamada (intentos + esperas) por
+  `LLM_TOTAL_TIMEOUT`. El timeout de cada intento se recorta al tiempo que queda (con un mínimo de
+  `MIN_ATTEMPT_SECONDS` = 1 s), así la llamada total no se pasa del presupuesto por más de ~1 s.
+- Si esperar el `retry-after` pasaría el presupuesto, no se empieza a esperar: se lanza el último error.
+- Un `retry-after` mayor a `MAX_RETRY_AFTER_SECONDS` (60 s) no se espera: falla enseguida y el
+  llamador decide qué mostrar.
+- La espera es backoff exponencial con jitter (aleatoriedad), nunca menor al `retry-after` del servidor.
+
+**Lectura segura de la respuesta** (`parsing.py`):
+
+- El cuerpo se lee en streaming con tope de 1 MiB (`MAX_RESPONSE_BYTES`): las respuestas de un LLM
+  son chicas, y el tope protege de un servidor hostil. Se revisa el `Content-Length` declarado y
+  también los bytes realmente recibidos.
+- El JSON se parsea en modo estricto: `NaN` e `Infinity` (que no son JSON estándar) se rechazan.
+- Para armar el mensaje de error solo se usan `type` y `message` del proveedor. El 400
+  `json_validate_failed` de Groq trae `failed_generation` (la salida cruda del modelo, que puede ser
+  texto del CV), por eso nunca se copia.
+- Si la respuesta no tiene texto, se revisa **primero** si fue por truncado: un modelo con
+  razonamiento puede gastar todos los tokens pensando y devolver contenido vacío con
+  `finish_reason="length"`; eso es `LLMTruncatedError`, no un error de "respuesta vacía".
+
+**Cliente y tests**: el `LLMClient` se crea de forma perezosa (el cliente HTTP se arma en el primer
+uso). Los argumentos del constructor pisan a los settings; `api_key=""` significa "sin clave" (no
+cae a los settings). `transport` y `sleep` son ganchos para tests: permiten simular HTTP y no
+esperar de verdad.
 
 ## Uso de tokens
 
@@ -116,4 +161,4 @@ tokens, nunca el contenido de los mensajes ni de las respuestas.
 
 ## Tests
 
-`tests/unit/test_llm_client.py` usa `httpx.MockTransport`: ninguna prueba llama a Groq de verdad.
+`tests/unit/test_llm_client.py` (cubre `client.py`, `retry.py` y `parsing.py`) usa `httpx.MockTransport`: ninguna prueba llama a Groq de verdad.

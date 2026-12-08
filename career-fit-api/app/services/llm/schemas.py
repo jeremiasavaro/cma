@@ -1,9 +1,4 @@
-"""
-LLM Schemas - Internal request/response shapes used by LLMClient.
-
-These models are not exposed via the API; they exist to give the LLM
-client typed, validated structures instead of passing raw dicts around.
-"""
+"""Internal request/response models used by LLMClient (not exposed by the API)."""
 
 from typing import Any
 
@@ -11,20 +6,16 @@ from pydantic import BaseModel, Field
 
 
 class LLMMessage(BaseModel):
-    """A single chat message sent to the LLM.
-
-    Mirrors the OpenAI-compatible chat message shape: {"role": ..., "content": ...}.
-    """
+    """A single chat message in the OpenAI-compatible shape {"role": ..., "content": ...}."""
 
     role: str = Field(..., description="Message role, e.g. 'system', 'user', 'assistant'")
     content: str = Field(..., description="Message text content")
 
 
 class CompletionRequest(BaseModel):
-    """Internal representation of a chat completion request.
+    """A chat completion request.
 
-    TODO: confirm which fields the Groq / OpenAI-compatible endpoint actually
-    requires vs. optional (e.g. top_p, stop sequences) once the client is implemented.
+    TODO: confirm which fields the endpoint requires vs. optional (e.g. top_p, stop).
     """
 
     messages: list[LLMMessage]
@@ -35,12 +26,7 @@ class CompletionRequest(BaseModel):
 
 
 class TokenUsage(BaseModel):
-    """Token accounting for a single LLM call, used for cost monitoring.
-
-    The three token counts are standard across OpenAI-compatible providers.
-    The *_time fields (seconds) are Groq-specific extras and stay None when
-    the provider does not report them.
-    """
+    """Token counts of one LLM call; the *_time fields (seconds) are Groq extras, else None."""
 
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -52,11 +38,7 @@ class TokenUsage(BaseModel):
 
 
 class CompletionResponse(BaseModel):
-    """Internal representation of a chat completion response.
-
-    `finish_reason` is "stop" for a normal ending and "length" when the model
-    hit the token limit (the content is then cut off).
-    """
+    """A chat completion reply; `finish_reason` is "length" when the token limit cut it off."""
 
     content: str
     model: str | None = None
@@ -65,11 +47,7 @@ class CompletionResponse(BaseModel):
 
 
 class StructuredResult(BaseModel):
-    """Result of LLMClient.structured_output(): the parsed JSON object plus call metadata.
-
-    `usage` travels with the result (instead of living on the client) so each
-    caller sees the tokens of its own call even when many calls run concurrently.
-    """
+    """Result of LLMClient.structured_output(): the parsed JSON object plus usage and model."""
 
     data: dict[str, Any]
     usage: TokenUsage | None = None
@@ -77,11 +55,7 @@ class StructuredResult(BaseModel):
 
 
 class StructuredOutputRequest(BaseModel):
-    """Internal representation of a structured-output request.
-
-    Used by LLMClient.structured_output() to bundle the messages with the
-    JSON schema the response must conform to.
-    """
+    """A structured-output request: the messages plus the JSON schema the reply must match."""
 
     messages: list[LLMMessage]
     schema_: dict[str, Any] = Field(

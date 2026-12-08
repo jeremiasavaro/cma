@@ -1,3 +1,6 @@
+"""Typed errors raised by the LLM client."""
+
+
 class LLMError(Exception):
     """Base class for every error raised by the LLM client."""
 
@@ -15,12 +18,7 @@ class LLMAPIError(LLMError):
 
 
 class LLMTransientError(LLMAPIError):
-    """Retryable failure: 429/5xx status, timeout or network error.
-
-    Raised after retries run out, or immediately when the provider asks for a
-    wait longer than MAX_RETRY_AFTER_SECONDS (`retry_after` then tells the
-    caller how long, so it can surface a proper "try again later").
-    """
+    """Retryable failure (429/5xx, timeout, network); `retry_after` = seconds the provider asked."""
 
     def __init__(
         self,
@@ -37,11 +35,7 @@ class LLMResponseError(LLMError):
 
 
 class LLMTruncatedError(LLMResponseError):
-    """The model hit the token limit before finishing its reply.
-
-    With reasoning models the hidden reasoning tokens count against the limit, so
-    the visible reply can be empty or cut short even for a small task.
-    """
+    """The model hit the token limit before finishing its reply."""
 
     def __init__(self) -> None:
         super().__init__(
