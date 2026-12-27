@@ -2,7 +2,8 @@
 Salary Observation Model - Normalized salary data points.
 
 Each observation represents a single salary data point from a job posting,
-normalized to annual USD for comparison.
+annualized by period. Amounts are NOT currency-converted (no FX source yet):
+the currency column tells the unit, and non-USD rows carry confidence 0.6.
 """
 
 from datetime import datetime
@@ -23,15 +24,15 @@ class SalaryObservation(Base):
     """
     Normalized salary observation from a job posting.
 
-    All salaries are converted to annual USD for consistent comparison.
-    Original values are preserved in raw_data.
+    Amounts are annualized by period but kept in their original currency
+    (see the currency column). Original values are preserved in raw_data.
 
     Attributes:
         id: Internal primary key
         job_id: Foreign key to Job
-        min_salary: Minimum annual salary in USD (normalized)
-        max_salary: Maximum annual salary in USD (normalized)
-        median_salary: Median/expected annual salary in USD (normalized)
+        min_salary: Minimum annual salary, original currency (annualized)
+        max_salary: Maximum annual salary, original currency (annualized)
+        median_salary: Median/expected annual salary, original currency (annualized)
         currency: Original currency code (e.g., "USD", "EUR", "GBP")
         period: Original period (e.g., "yearly", "monthly", "hourly")
         source: Source of salary data (e.g., "posted", "estimated", "glassdoor")

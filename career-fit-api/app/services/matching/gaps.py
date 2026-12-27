@@ -4,7 +4,7 @@ from app.services.market.schemas import SkillFrequency
 from app.services.matching.schemas import Level, SkillGapItem
 from app.services.matching.skill_match import canonical
 
-HIGH_IMPORTANCE_MIN = 0.6  # frequency >= 0.6 -> "high"
+HIGH_IMPORTANCE_MIN = 0.5  # frequency >= 0.5 -> "high"
 MEDIUM_IMPORTANCE_MIN = 0.25  # frequency >= 0.25 -> "medium", below -> "low"
 
 
