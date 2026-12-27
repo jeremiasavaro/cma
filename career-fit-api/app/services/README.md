@@ -20,7 +20,8 @@ Estado actual:
 |----------|--------|---------------|
 | `llm/` — cliente de LLM (Groq), reintentos, lectura de respuestas, errores, prompts | Implementado | [llm/README.md](llm/README.md) |
 | `cv/` — extracción de perfil desde un CV y normalización de skills | Implementado | [cv/README.md](cv/README.md) |
-| `matching/`, `salary/`, `recommendations/` | Pendiente | ver abajo |
+| `matching/` — puntaje de encaje (`current`/`potential`) y lista de skill gaps, puro y sin I/O | Implementado | [matching/README.md](matching/README.md) |
+| `salary/`, `recommendations/` | Pendiente | ver abajo |
 | `market/` — recorte de mercado: ofertas recientes y demanda de skills para un rol | Implementado | [market/README.md](market/README.md) |
 
 Flujo ya disponible: **CV (texto) → prompt → Groq → JSON validado → `UserProfile`**.
@@ -30,13 +31,13 @@ Guardar ese perfil en la base de datos todavía no está hecho (subfase 14.E).
 
 Cuando se implemente `/v1/analyze`, estos servicios también serán necesarios:
 
-### MatchingScorer
+### MatchingScorer (cubierto por `matching/`, ver [matching/README.md](matching/README.md))
 Calcula qué tan bien se ajusta un perfil a un rol objetivo.
 - Input: Profile, target Job(s)
 - Output: Market fit score (0-100)
 - Lógica: Skill match + experience alignment + seniority + location
 
-### SkillGapAnalyzer
+### SkillGapAnalyzer (cubierto por `matching/`, ver [matching/README.md](matching/README.md))
 Identifica qué skills faltan y prioriza por demanda × impacto × salario.
 - Input: Profile, target role
 - Output: list[SkillGap]
