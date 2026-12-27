@@ -1,102 +1,102 @@
-# Matching - Qué tan bien encaja un perfil con el mercado
+# Matching - How well a profile fits the market
 
-Recibe dos cosas que ya están armadas:
+It receives two things that are already built:
 
-1. El **perfil del CV** (`UserProfile`, de `app/services/cv`).
-2. El **recorte de mercado** (`MarketSlice`, de `app/services/market`).
+1. The **CV profile** (`UserProfile`, from `app/services/cv`).
+2. The **market slice** (`MarketSlice`, from `app/services/market`).
 
-Y devuelve un `MatchResult` con el puntaje de encaje y la lista de skills que faltan.
+And it returns a `MatchResult` with the fit score and the list of missing skills.
 
-Es un servicio **puro**: no usa la base de datos, ni el LLM, ni red. Solo recibe objetos y devuelve
-objetos, así que se puede probar sin nada levantado.
+It is a **pure** service: it uses no database, no LLM, no network. It only receives objects and returns
+objects, so it can be tested with nothing running.
 
-## Archivos
+## Files
 
-| Archivo | Para qué sirve |
-|---------|----------------|
-| `service.py` | La puerta de entrada: `compute_match(profile, market)` |
-| `skill_match.py` | Separa las skills del mercado en "las que tengo" y "las que me faltan" |
-| `scoring.py` | Las fórmulas de `current` y `potential`, y la confianza |
-| `gaps.py` | Ordena las skills que faltan y les pone `importance` y `priority` |
-| `schemas.py` | Los modelos de salida: `MatchResult` y `SkillGapItem` |
-| `__init__.py` | Reexporta lo público con imports perezosos (PEP 562), igual que `cv/`, `llm/` y `market/` |
+| File | What it's for |
+|------|---------------|
+| `service.py` | The entry point: `compute_match(profile, market)` |
+| `skill_match.py` | Splits the market's skills into "the ones I have" and "the ones I'm missing" |
+| `scoring.py` | The `current` and `potential` formulas, and the confidence |
+| `gaps.py` | Orders the missing skills and assigns them `importance` and `priority` |
+| `schemas.py` | The output models: `MatchResult` and `SkillGapItem` |
+| `__init__.py` | Re-exports the public API with lazy imports (PEP 562), same as `cv/`, `llm/` and `market/` |
 
-## Cómo se comparan los nombres
+## How names are compared
 
-La clave de comparación (`canonical()`) normaliza el texto con NFKC, quita espacios en los bordes y
-pasa a minúsculas "plegadas" (`casefold`). Así `"python"` = `"Python"`, `"STRASSE"` = `"Straße"` y
-`"Café"` es igual con la é compuesta o descompuesta. No hay matching aproximado.
+The comparison key (`canonical()`) normalizes the text with NFKC, strips surrounding whitespace and
+applies case folding (`casefold`). So `"python"` = `"Python"`, `"STRASSE"` = `"Straße"` and
+`"Café"` is equal whether the é is composed or decomposed. There is no approximate matching.
 
-- Los nombres del mercado son los que están guardados en los vínculos oferta-skill. **No se garantiza
-  que vengan normalizados** aguas arriba; por eso este servicio se defiende deduplicando.
-- Las skills del usuario que no aparecen en el mercado se ignoran: ni suman ni restan.
-- Una skill cuyo nombre queda vacío tras normalizar se **descarta de ambos lados**: nunca matchea ni
-  es un gap.
+- The market's names are whatever is stored in the job-skill links. **They are not guaranteed
+  to arrive normalized** upstream; that's why this service defends itself by deduplicating.
+- The user's skills that don't appear in the market are ignored: they neither add nor subtract.
+- A skill whose name becomes empty after normalization is **discarded on both sides**: it never matches nor
+  is it a gap.
 
-### Duplicados del mercado
+### Market duplicates
 
-Las skills del mercado se deduplican **una sola vez** por nombre canónico (`dedupe_market`),
-quedándose con la de mayor frecuencia (si empatan, la de nombre menor). Esa vista deduplicada se usa
-para todo: numerador y denominador de la cobertura, gaps y `potential`. Esa es la invariante: el
-numerador nunca cuenta algo que el denominador no cuenta.
+The market's skills are deduplicated **once** by canonical name (`dedupe_market`),
+keeping the one with the highest frequency (on ties, the lexicographically smaller name). That deduplicated view is used
+for everything: the coverage's numerator and denominator, gaps and `potential`. That is the invariant: the
+numerator never counts something the denominator doesn't count.
 
-## Las fórmulas
+## The formulas
 
-**current** = suma de la frecuencia de las skills del mercado que tengo ÷ suma de la frecuencia de
-TODAS las skills del mercado.
+**current** = sum of the frequencies of the market skills I have ÷ sum of the frequencies of
+ALL the market skills.
 
-Ejemplo: el mercado pide Python 70%, Docker 55%, Kubernetes 30%. Tengo Python y Docker:
+Example: the market asks for Python 70%, Docker 55%, Kubernetes 30%. I have Python and Docker:
 
 ```
 current = (70 + 55) / (70 + 55 + 30) = 125 / 155 = 0.81
 ```
 
-**potential** = el mismo cálculo, pero suponiendo que aprendo las **5 skills faltantes más
-demandadas**. Si cerrara todos los gaps daría siempre 1.0 (no informa nada), así que se usa el top 5
-como un horizonte de aprendizaje realista. Con menos de 5 gaps se cuentan todos.
+**potential** = the same calculation, but assuming I learn the **5 most in-demand missing
+skills**. If every gap were closed it would always be 1.0 (which tells you nothing), so the top 5 is used
+as a realistic learning horizon. With fewer than 5 gaps, all of them count.
 
-**breakdown** hoy tiene un solo componente, `{"skills": current}` (clave `BREAKDOWN_SKILLS`). Es un diccionario para poder
-agregar más (experiencia, seniority) sin romper el formato.
+**breakdown** has a single component today, `{"skills": current}` (key `BREAKDOWN_SKILLS`). It is a dictionary so more
+can be added (experience, seniority) without breaking the format.
 
-## Sin datos utilizables
+## No usable data
 
-Hay "sin datos utilizables" si `sample_size == 0`, **o** el mercado no tiene skills, **o** ninguna
-skill tiene frecuencia > 0. En ese caso, sin importar el `sample_size`:
-`current = 0.0`, `potential = 0.0`, `breakdown = {"skills": 0.0}`, `skill_gaps = []` y
-`confidence = "low"`. Nunca se divide por cero.
+There is "no usable data" if `sample_size == 0`, **or** the market has no skills, **or** no
+skill has frequency > 0. In that case, regardless of `sample_size`:
+`current = 0.0`, `potential = 0.0`, `breakdown = {"skills": 0.0}`, `skill_gaps = []` and
+`confidence = "low"`. There is never a division by zero.
 
-**Contrato para quien consume el resultado:** `confidence = low` **Y** `skill_gaps` vacío **Y**
-`current = 0.0` ⇒ no hay datos utilizables, **no** es un mal candidato.
+**Contract for whoever consumes the result:** `confidence = low` **AND** `skill_gaps` empty **AND**
+`current = 0.0` ⇒ there is no usable data, it is **not** a bad candidate.
 
-## Confianza
+## Confidence
 
-Se calcula en un solo lugar, `confidence_for(sample_size, has_data)`, y la usan todos los caminos.
-Depende de cuántas ofertas respaldan las estadísticas (`sample_size`):
+It is computed in a single place, `confidence_for(sample_size, has_data)`, and every path uses it.
+It depends on how many postings back the statistics (`sample_size`):
 
-| Caso | confidence |
+| Case | confidence |
 |------|------------|
-| Sin datos utilizables (excepción, gana sobre el resto) | `low` |
+| No usable data (exception, wins over the rest) | `low` |
 | `sample_size` >= 100 | `high` |
 | `sample_size` >= 30 | `medium` |
 | `sample_size` < 30 | `low` |
 
 ## Gaps: `importance` vs `priority`
 
-Los gaps salen ordenados por frecuencia descendente y, si empatan, por nombre canónico ascendente.
-Las skills con frecuencia 0 no son gaps. La lista **no tiene tope**: limitarla es trabajo de la capa
-de API (solo `potential` usa el top 5).
+Gaps come out ordered by descending frequency and, on ties, by ascending canonical name.
+Skills with frequency 0 are not gaps. The list **has no cap**: limiting it is the API
+layer's job (only `potential` uses the top 5).
 
-- `importance` es una etiqueta por frecuencia: `high` >= 0.5, `medium` >= 0.25, `low` el resto.
-- `priority` es un número (0..1). Hoy es igual a `market_frequency`.
+- `importance` is a label by frequency: `high` >= 0.5, `medium` >= 0.25, `low` the rest.
+- `priority` is a number (0..1). Today it equals `market_frequency`.
 
-Son campos **separados a propósito**: más adelante `priority` pasará a ponderar la demanda por el
-esfuerzo de aprendizaje (estimado por el LLM, subfase 14.E) y así el esquema no se rompe.
-`estimated_learning_weeks` queda reservado para esa estimación y hoy siempre es `None`.
+They are **separate fields on purpose**: later on `priority` will weight demand by the
+learning effort (estimated by the LLM, subphase 14.E) and that way the schema won't break.
+`estimated_learning_weeks` is reserved for that estimate and today is always `None`.
 
-## Límites conocidos
+## Known limits
 
-- **Seniority y años de experiencia no pesan todavía.** Solo cuenta si tenés la skill o no.
-  `breakdown` está pensado para sumar esos componentes.
-- **Todas las menciones de skill valen igual.** Hoy no se distingue "requerida" de "deseable"
-  porque `JobSkill.is_required` nunca se completa al ingerir (issue en GitHub, relacionado con #20).
-- **`estimated_learning_weeks` siempre es `None`** hasta la pasada con LLM.
+- **Seniority and years of experience don't weigh in yet.** Only whether you have the skill or not counts.
+  `breakdown` is designed to add those components.
+- **All skill mentions count the same.** Today "required" is not distinguished from "nice to have"
+  because `JobSkill.is_required` is never filled in during ingestion (GitHub issue, related to #20).
+- **`estimated_learning_weeks` is always `None`** until the LLM pass.
