@@ -1,164 +1,164 @@
-# LLM - Cliente de modelos de lenguaje
+# LLM - Language model client
 
-Esta carpeta es la única que sabe "hablar" con un modelo de lenguaje (LLM). El resto del código
-(por ejemplo la extracción de CVs) le pide cosas a `LLMClient` y no sabe qué proveedor hay detrás.
-Hoy usamos **Groq** (API compatible con OpenAI); mañana se podría cambiar sin tocar el resto.
+This folder is the only one that knows how to "talk" to a language model (LLM). The rest of the code
+(for example CV extraction) asks `LLMClient` for things and doesn't know which provider is behind it.
+Today we use **Groq** (OpenAI-compatible API); tomorrow it could be swapped without touching the rest.
 
-## Archivos
+## Files
 
-| Archivo | Para qué sirve |
-|---------|----------------|
-| `client.py` | ¿Cómo hablo con Groq? `LLMClient`: abre/cierra la conexión, arma el pedido, lo envía y devuelve texto o un dict |
-| `retry.py` | ¿Cuándo y cuánto reintento? Qué errores se reintentan, cuántas veces y cuánto se espera |
-| `parsing.py` | ¿Cómo leo lo que respondió el proveedor? Cuerpo HTTP (con tope de tamaño), JSON estricto, header `retry-after`, tokens usados, mensaje de error |
-| `errors.py` | ¿Qué errores puede lanzar? La jerarquía `LLMError` y sus subclases |
-| `prompts.py` | Los textos (prompts) que se le mandan al modelo |
-| `schemas.py` | Formas de datos internas (`TokenUsage`, `CompletionResponse`, `StructuredResult`, ...) |
-| `__init__.py` | Reexporta `LLMClient`, los errores y los schemas públicos: `from app.services.llm import LLMClient` |
+| File | What it's for |
+|------|---------------|
+| `client.py` | How do I talk to Groq? `LLMClient`: opens/closes the connection, builds the request, sends it and returns text or a dict |
+| `retry.py` | When and how much do I retry? Which errors are retried, how many times and how long to wait |
+| `parsing.py` | How do I read what the provider answered? HTTP body (with a size cap), strict JSON, `retry-after` header, tokens used, error message |
+| `errors.py` | What errors can it raise? The `LLMError` hierarchy and its subclasses |
+| `prompts.py` | The texts (prompts) sent to the model |
+| `schemas.py` | Internal data shapes (`TokenUsage`, `CompletionResponse`, `StructuredResult`, ...) |
+| `__init__.py` | Re-exports `LLMClient`, the errors and the public schemas: `from app.services.llm import LLMClient` |
 
-Regla del proyecto: un archivo, una responsabilidad; docstrings cortos que dicen *qué hace* la
-unidad. La explicación de fondo vive acá, no en el código.
+Project rule: one file, one responsibility; short docstrings that say *what* the
+unit does. The background explanation lives here, not in the code.
 
-## Flujo completo (CV → perfil)
+## Full flow (CV → profile)
 
 ```
-texto del CV
-   │  prompts.build_cv_extraction_prompt()   arma [system + user]
+CV text
+   │  prompts.build_cv_extraction_prompt()   builds [system + user]
    ▼
 LLMClient.structured_output()                 POST {LLM_BASE_URL}/chat/completions
-   │  Groq responde un JSON que cumple el schema
+   │  Groq answers with JSON that satisfies the schema
    ▼
-dict  ──►  CVExtractor valida con Pydantic (UserProfile)  ──►  perfil con skills normalizadas
+dict  ──►  CVExtractor validates with Pydantic (UserProfile)  ──►  profile with normalized skills
 ```
 
-El detalle de la parte del CV está en [../cv/README.md](../cv/README.md).
+The details of the CV side are in [../cv/README.md](../cv/README.md).
 
-## Qué es "structured output"
+## What "structured output" is
 
-Normalmente un LLM responde texto libre, y a veces ese texto "casi" es JSON pero con errores.
-Con *structured output* le mandamos un **JSON schema** (la descripción exacta de los campos
-permitidos) y Groq **garantiza** que la respuesta lo cumple. Usamos el modo `strict`, que exige:
+Normally an LLM answers with free text, and sometimes that text is "almost" JSON but with errors.
+With *structured output* we send it a **JSON schema** (the exact description of the allowed
+fields) and Groq **guarantees** that the response satisfies it. We use `strict` mode, which requires:
 
-- todos los campos en `required` (los opcionales se declaran como `["string", "null"]`);
-- `additionalProperties: false` en cada objeto (no se permiten campos extra).
+- every field in `required` (optional ones are declared as `["string", "null"]`);
+- `additionalProperties: false` on every object (no extra fields allowed).
 
-El cliente solo comprueba que la respuesta sea un objeto JSON. La validación "de verdad"
-(¿tiene sentido para nuestro `UserProfile`?) la hace quien llama con Pydantic, porque lo que
-devuelve un modelo **no es de confianza**.
+The client only checks that the response is a JSON object. The "real" validation
+(does it make sense for our `UserProfile`?) is done by the caller with Pydantic, because what a
+model returns **is not trusted**.
 
-## Configuración (`app/config.py`, se lee de `.env`)
+## Configuration (`app/config.py`, read from `.env`)
 
-| Variable | Qué hace |
-|----------|----------|
-| `LLM_API_KEY` | Clave de Groq (gratis en https://console.groq.com) |
-| `LLM_BASE_URL` | URL base de la API |
-| `LLM_MODEL` | Modelo (default `openai/gpt-oss-120b`; los `llama-3.x-70b-versatile` ya fueron dados de baja por Groq) |
-| `LLM_TEMPERATURE` | Bajo = respuestas más estables |
-| `LLM_MAX_TOKENS` | Tope de tokens que puede generar (default 8000; se envía como `max_completion_tokens`). Los modelos con razonamiento gastan parte en razonar, por eso el margen |
-| `LLM_TIMEOUT` | Segundos máximos por intento |
-| `LLM_TOTAL_TIMEOUT` | Segundos máximos para toda la llamada: todos los intentos y esperas (default 120). Debe ser ≥ `LLM_TIMEOUT`. Si la próxima espera ya pasaría este tope, no se espera: se lanza el último error |
+| Variable | What it does |
+|----------|--------------|
+| `LLM_API_KEY` | Groq key (free at https://console.groq.com) |
+| `LLM_BASE_URL` | Base URL of the API |
+| `LLM_MODEL` | Model (default `openai/gpt-oss-120b`; the `llama-3.x-70b-versatile` ones have already been retired by Groq) |
+| `LLM_TEMPERATURE` | Low = more stable answers |
+| `LLM_MAX_TOKENS` | Cap on tokens it can generate (default 8000; sent as `max_completion_tokens`). Reasoning models spend part of it on reasoning, hence the headroom |
+| `LLM_TIMEOUT` | Maximum seconds per attempt |
+| `LLM_TOTAL_TIMEOUT` | Maximum seconds for the whole call: all attempts and waits (default 120). Must be ≥ `LLM_TIMEOUT`. If the next wait would already exceed this cap, there is no wait: the last error is raised |
 
-> Si tu `.env` tiene un `LLM_MODEL` viejo, **pisa el default**: actualizalo.
+> If your `.env` has an old `LLM_MODEL`, **it overrides the default**: update it.
 
-## Qué pasa si falta la API key
+## What happens if the API key is missing
 
-La clave se revisa **al momento de llamar**, no al importar. Así la app, los tests y
-`/v1/health` funcionan sin clave. Si llamás al cliente sin clave se lanza
-`LLMConfigurationError` con un mensaje claro y **no se hace ninguna request**.
+The key is checked **at call time**, not at import. That way the app, the tests and
+`/v1/health` work without a key. If you call the client without a key,
+`LLMConfigurationError` is raised with a clear message and **no request is made**.
 
-## Errores y reintentos
+## Errors and retries
 
-| Situación | Qué hace el cliente | Excepción |
-|-----------|--------------------|-----------|
-| 429 (límite de uso), 500, 502, 503, timeout, error de red (`ConnectError`, `ReadTimeout`, ...) | Reintenta hasta 4 intentos en total (3 reintentos) o hasta agotar `LLM_TOTAL_TIMEOUT`, con espera exponencial + aleatoriedad; respeta el header `retry-after` como mínimo | `LLMTransientError` si se agotan los intentos o el tiempo |
-| 429 con `retry-after` mayor a 60 s | **No espera ni reintenta**: falla enseguida | `LLMTransientError` con `.retry_after` (segundos pedidos) |
-| Otro error de `httpx` | No reintenta | `LLMAPIError` |
-| 401 (clave inválida), 400 (request mala), otros 4xx | **No** reintenta | `LLMAPIError` |
-| Respuesta HTTP ok pero sin texto o con JSON roto | No reintenta | `LLMResponseError` |
-| El modelo se quedó sin tokens (`finish_reason="length"`), aunque el texto venga vacío | No reintenta | `LLMTruncatedError` (hereda de `LLMResponseError`): el mensaje apunta a `LLM_MAX_TOKENS` |
-| Falta la clave | No hace request | `LLMConfigurationError` |
+| Situation | What the client does | Exception |
+|-----------|---------------------|-----------|
+| 429 (rate limit), 500, 502, 503, timeout, network error (`ConnectError`, `ReadTimeout`, ...) | Retries up to 4 attempts in total (3 retries) or until `LLM_TOTAL_TIMEOUT` runs out, with exponential backoff + jitter; honors the `retry-after` header as a minimum | `LLMTransientError` if attempts or time run out |
+| 429 with `retry-after` greater than 60 s | **Doesn't wait or retry**: fails immediately | `LLMTransientError` with `.retry_after` (requested seconds) |
+| Other `httpx` error | No retry | `LLMAPIError` |
+| 401 (invalid key), 400 (bad request), other 4xx | **No** retry | `LLMAPIError` |
+| HTTP response ok but no text or broken JSON | No retry | `LLMResponseError` |
+| The model ran out of tokens (`finish_reason="length"`), even if the text comes back empty | No retry | `LLMTruncatedError` (inherits from `LLMResponseError`): the message points to `LLM_MAX_TOKENS` |
+| Missing key | No request is made | `LLMConfigurationError` |
 
-Todas heredan de `LLMError`: ningún error crudo de `httpx` sale del cliente. Los mensajes de error **no** incluyen la clave ni el contenido que
-el modelo generó (puede contener datos del CV).
+They all inherit from `LLMError`: no raw `httpx` error escapes the client. Error messages do **not** include the key or the content
+the model generated (it may contain CV data).
 
-## Detalles de diseño
+## Design details
 
-**Contrato de Groq que usa el cliente** (verificado con la documentación oficial):
+**Groq contract the client relies on** (verified against the official documentation):
 
-- `POST {LLM_BASE_URL}/chat/completions` con `Authorization: Bearer <clave>`.
-- `max_completion_tokens` limita la generación (`max_tokens` está deprecado).
-- Structured outputs: `response_format={"type": "json_schema", ...}` con `"strict": true`.
-- Límite de uso: HTTP 429 con header `retry-after` (segundos).
-- Errores: `{"error": {"message": ..., "type": ...}}`.
+- `POST {LLM_BASE_URL}/chat/completions` with `Authorization: Bearer <key>`.
+- `max_completion_tokens` limits generation (`max_tokens` is deprecated).
+- Structured outputs: `response_format={"type": "json_schema", ...}` with `"strict": true`.
+- Rate limit: HTTP 429 with a `retry-after` header (seconds).
+- Errors: `{"error": {"message": ..., "type": ...}}`.
 
-**Presupuesto de tiempo** (`retry.py` + `client.py`):
+**Time budget** (`retry.py` + `client.py`):
 
-- Cada intento HTTP está limitado por `LLM_TIMEOUT` y toda la llamada (intentos + esperas) por
-  `LLM_TOTAL_TIMEOUT`. El timeout de cada intento se recorta al tiempo que queda (con un mínimo de
-  `MIN_ATTEMPT_SECONDS` = 1 s), así la llamada total no se pasa del presupuesto por más de ~1 s.
-- Si esperar el `retry-after` pasaría el presupuesto, no se empieza a esperar: se lanza el último error.
-- Un `retry-after` mayor a `MAX_RETRY_AFTER_SECONDS` (60 s) no se espera: falla enseguida y el
-  llamador decide qué mostrar.
-- La espera es backoff exponencial con jitter (aleatoriedad), nunca menor al `retry-after` del servidor.
+- Each HTTP attempt is bounded by `LLM_TIMEOUT` and the whole call (attempts + waits) by
+  `LLM_TOTAL_TIMEOUT`. Each attempt's timeout is trimmed to the time remaining (with a minimum of
+  `MIN_ATTEMPT_SECONDS` = 1 s), so the total call doesn't exceed the budget by more than ~1 s.
+- If waiting out the `retry-after` would exceed the budget, the wait never starts: the last error is raised.
+- A `retry-after` greater than `MAX_RETRY_AFTER_SECONDS` (60 s) is not waited for: it fails immediately and the
+  caller decides what to show.
+- The wait is exponential backoff with jitter (randomness), never shorter than the server's `retry-after`.
 
-**Lectura segura de la respuesta** (`parsing.py`):
+**Safe response reading** (`parsing.py`):
 
-- El cuerpo se lee en streaming con tope de 1 MiB (`MAX_RESPONSE_BYTES`): las respuestas de un LLM
-  son chicas, y el tope protege de un servidor hostil. Se revisa el `Content-Length` declarado y
-  también los bytes realmente recibidos.
-- El JSON se parsea en modo estricto: `NaN` e `Infinity` (que no son JSON estándar) se rechazan.
-- Para armar el mensaje de error solo se usan `type` y `message` del proveedor. El 400
-  `json_validate_failed` de Groq trae `failed_generation` (la salida cruda del modelo, que puede ser
-  texto del CV), por eso nunca se copia.
-- Si la respuesta no tiene texto, se revisa **primero** si fue por truncado: un modelo con
-  razonamiento puede gastar todos los tokens pensando y devolver contenido vacío con
-  `finish_reason="length"`; eso es `LLMTruncatedError`, no un error de "respuesta vacía".
+- The body is read as a stream with a 1 MiB cap (`MAX_RESPONSE_BYTES`): LLM responses
+  are small, and the cap protects against a hostile server. The declared `Content-Length` is checked and
+  so are the bytes actually received.
+- JSON is parsed in strict mode: `NaN` and `Infinity` (which are not standard JSON) are rejected.
+- Only the provider's `type` and `message` are used to build the error message. Groq's 400
+  `json_validate_failed` carries `failed_generation` (the model's raw output, which may be
+  CV text), which is why it is never copied.
+- If the response has no text, truncation is checked **first**: a reasoning
+  model can spend all its tokens thinking and return empty content with
+  `finish_reason="length"`; that is `LLMTruncatedError`, not an "empty response" error.
 
-**Cliente y tests**: el `LLMClient` se crea de forma perezosa (el cliente HTTP se arma en el primer
-uso). Los argumentos del constructor pisan a los settings; `api_key=""` significa "sin clave" (no
-cae a los settings). `transport` y `sleep` son ganchos para tests: permiten simular HTTP y no
-esperar de verdad.
+**Client and tests**: the `LLMClient` is created lazily (the HTTP client is built on first
+use). Constructor arguments override the settings; `api_key=""` means "no key" (it does not
+fall back to the settings). `transport` and `sleep` are test hooks: they allow simulating HTTP and not
+actually waiting.
 
-## Uso de tokens
+## Token usage
 
-Cada resultado trae sus propios tokens: `complete()` devuelve un `CompletionResponse`
-(`.content`, `.usage`, `.finish_reason`) y `structured_output()` un `StructuredResult`
-(`.data`, `.usage`). Así dos llamadas concurrentes nunca mezclan sus números.
-`client.total_usage` es solo un acumulado para monitoreo; no sirve para saber cuánto costó un
-request. `TokenUsage` incluye además los tiempos que reporta Groq (`queue_time`, ...) cuando
-existen; si faltan quedan en `None`.
+Each result carries its own tokens: `complete()` returns a `CompletionResponse`
+(`.content`, `.usage`, `.finish_reason`) and `structured_output()` a `StructuredResult`
+(`.data`, `.usage`). That way two concurrent calls never mix up their numbers.
+`client.total_usage` is only an accumulator for monitoring; it can't tell you what a
+request cost. `TokenUsage` also includes the timings Groq reports (`queue_time`, ...) when
+present; if missing they stay `None`.
 
-Si `complete()` recibe un texto cortado por el límite de tokens, lo devuelve igual pero deja un
-warning en el log (solo cantidades).
+If `complete()` receives text cut off by the token limit, it returns it anyway but logs a
+warning (counts only).
 
-## Ejemplo
+## Example
 
 ```python
 from app.services.llm.client import LLMClient
 
 async with LLMClient() as llm:
-    respuesta = await llm.complete([{"role": "user", "content": "Decime hola"}])
-    print(respuesta.content, respuesta.usage.total_tokens)
+    response = await llm.complete([{"role": "user", "content": "Say hello"}])
+    print(response.content, response.usage.total_tokens)
 
-    resultado = await llm.structured_output(mensajes, schema, schema_name="mi_schema")
-    print(resultado.data, resultado.usage.total_tokens)
+    result = await llm.structured_output(messages, schema, schema_name="my_schema")
+    print(result.data, result.usage.total_tokens)
 ```
 
-## Quién cierra el cliente
+## Who closes the client
 
-El cliente abre un pool de conexiones al primer uso y hay que liberarlo con `async with` o
-`await llm.close()`. Crear un `LLMClient` por request sin cerrarlo deja un pool abierto cada vez.
-Si se lo pasás a `CVExtractor`, el extractor **no** lo cierra (es tuyo); si el extractor crea el
-suyo, lo cierra con `extractor.aclose()` (ver [../cv/README.md](../cv/README.md)).
+The client opens a connection pool on first use and it must be released with `async with` or
+`await llm.close()`. Creating an `LLMClient` per request without closing it leaves an open pool each time.
+If you pass it to `CVExtractor`, the extractor does **not** close it (it's yours); if the extractor creates its
+own, it closes it with `extractor.aclose()` (see [../cv/README.md](../cv/README.md)).
 
-> Próximamente (subfase 14.E): un único `LLMClient` creado y cerrado en el lifespan de FastAPI e
-> inyectado con `Depends`. Todavía no está conectado.
+> Coming soon (subphase 14.E): a single `LLMClient` created and closed in the FastAPI lifespan and
+> injected with `Depends`. It isn't wired up yet.
 
-## Privacidad
+## Privacy
 
-El texto de un CV es dato personal. Los logs de este módulo solo muestran modelo y cantidad de
-tokens, nunca el contenido de los mensajes ni de las respuestas.
+A CV's text is personal data. This module's logs only show the model and token
+counts, never the content of the messages or the responses.
 
 ## Tests
 
-`tests/unit/test_llm_client.py` (cubre `client.py`, `retry.py` y `parsing.py`) usa `httpx.MockTransport`: ninguna prueba llama a Groq de verdad.
+`tests/unit/test_llm_client.py` (covers `client.py`, `retry.py` and `parsing.py`) uses `httpx.MockTransport`: no test actually calls Groq.

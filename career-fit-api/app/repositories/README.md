@@ -1,10 +1,10 @@
-# Repositories - Capa de Acceso a Datos
+# Repositories - Data Access Layer
 
-## ¿Qué es un repositorio?
+## What is a repository?
 
-Un repositorio es la capa que se comunica con la base de datos. Es el ÚNICO lugar donde se hace SQL (via SQLAlchemy).
+A repository is the layer that talks to the database. It is the ONLY place where SQL happens (via SQLAlchemy).
 
-**Regla de oro:** Los servicios NO hablan directamente con SQLAlchemy. Usan repositorios.
+**Golden rule:** Services do NOT talk directly to SQLAlchemy. They use repositories.
 
 ```
 API/Service
@@ -14,17 +14,17 @@ Repository (conoce SQL, conoce el modelo)
 SQLAlchemy + PostgreSQL
 ```
 
-**Beneficio:** Cambiar de BD (PostgreSQL → MySQL) solo requiere reescribir repositorios, no toda la app.
+**Benefit:** Switching databases (PostgreSQL → MySQL) only requires rewriting repositories, not the whole app.
 
-## BaseRepository - CRUD genérico
+## BaseRepository - Generic CRUD
 
-Archivo: `app/repositories/base.py`
+File: `app/repositories/base.py`
 
-**Qué hace:** Implementa CRUD básico para cualquier modelo SQLAlchemy.
+**What it does:** Implements basic CRUD for any SQLAlchemy model.
 
 ```python
 class BaseRepository(Generic[ModelType]):
-    """Generic async CRUD para un modelo SQLAlchemy."""
+    """Generic async CRUD for a SQLAlchemy model."""
     
     async def get_by_id(id: int) -> ModelType | None
     async def list(limit=50, offset=0) -> list[ModelType]
@@ -33,113 +33,113 @@ class BaseRepository(Generic[ModelType]):
     async def delete(instance) -> None
 ```
 
-**Nota sobre transacciones:** Todos los métodos hacen `flush()`, NUNCA `commit()`.
+**Note on transactions:** All methods call `flush()`, NEVER `commit()`.
 
-- `flush()` = envía cambios SQL pendientes a PostgreSQL sin confirmar la transacción
-- `commit()` = confirma. Ocurre UNA SOLA VEZ, en el propietario de la sesión
+- `flush()` = sends pending SQL changes to PostgreSQL without confirming the transaction
+- `commit()` = confirms. Happens EXACTLY ONCE, in the session owner
 
-Ver `app/database.py::get_session()` donde el commit ocurre.
+See `app/database.py::get_session()` where the commit happens.
 
-### Métodos base
+### Base methods
 
 #### `get_by_id(id: int)`
-Obtiene un registro por PK.
+Fetches a record by PK.
 ```python
 job = await job_repo.get_by_id(123)
 # Devuelve Job o None
 ```
 
 #### `list(limit: int = 50, offset: int = 0)`
-Pagina registros.
+Paginates records.
 ```python
 jobs = await job_repo.list(limit=10, offset=0)  # Primeros 10
 jobs = await job_repo.list(limit=10, offset=10)  # Siguientes 10
 ```
 
 #### `create(**kwargs)`
-Crea un nuevo registro.
+Creates a new record.
 ```python
 job = await job_repo.create(
     title="Backend Engineer",
     location="Buenos Aires",
     company_id=5
 )
-# Ya tiene ID (se hizo refresh automático)
+# Already has an ID (auto-refreshed)
 ```
 
 #### `update(instance, **kwargs)`
-Actualiza un registro ya cargado.
+Updates an already loaded record.
 ```python
 job = await job_repo.get_by_id(123)
 job = await job_repo.update(job, title="Senior Backend Engineer")
 ```
 
 #### `delete(instance)`
-Elimina un registro.
+Deletes a record.
 ```python
 job = await job_repo.get_by_id(123)
 await job_repo.delete(job)
 ```
 
-## Repositorios Concretos
+## Concrete Repositories
 
 ### 1. JobRepository (app/repositories/job_repo.py)
 
-Extiende `BaseRepository[Job]`.
+Extends `BaseRepository[Job]`.
 
-**Métodos extra:**
+**Extra methods:**
 - `get_by_external_id(external_id: str)` → `Job | None`
-  - Busca por el ID único de Freehire
-  - Usado en ingestion para detectar duplicados (upsert)
+  - Looks up by the unique Freehire ID
+  - Used in ingestion to detect duplicates (upsert)
 
 ### 2. SkillRepository (app/repositories/skill_repo.py)
 
-Extiende `BaseRepository[Skill]`.
+Extends `BaseRepository[Skill]`.
 
-**Métodos extra:**
+**Extra methods:**
 - `get_by_name(name: str)` → `Skill | None`
-  - Busca por nombre canónico (normalmente lowercase)
-  - Usado para normalización e ingestion
+  - Looks up by canonical name (usually lowercase)
+  - Used for normalization and ingestion
 
 ### 3. CompanyRepository (app/repositories/company_repo.py)
 
-Extiende `BaseRepository[Company]`.
+Extends `BaseRepository[Company]`.
 
-**Métodos extra:**
+**Extra methods:**
 - `get_by_external_id(external_id: str)` → `Company | None`
-  - Busca por slug de empresa
-  - Usado en ingestion para reutilizar empresas
+  - Looks up by company slug
+  - Used in ingestion to reuse companies
 
 ### 4. ProfileRepository (app/repositories/profile_repo.py)
 
-Extiende `BaseRepository[Profile]`.
+Extends `BaseRepository[Profile]`.
 
-**Métodos extra:**
+**Extra methods:**
 - `get_by_user_id(user_id: str)` → `Profile | None`
-  - Busca el perfil de un usuario específico
-  - Cada usuario tiene 0 o 1 perfil
+  - Looks up a specific user's profile
+  - Each user has 0 or 1 profile
 
 ### 5. AnalysisRepository (app/repositories/analysis_repo.py)
 
-Extiende `BaseRepository[Analysis]`.
+Extends `BaseRepository[Analysis]`.
 
-**Métodos extra:**
+**Extra methods:**
 - `get_by_profile_id(profile_id: int)` → `list[Analysis]`
-  - Obtiene todos los análisis de un usuario
-  - Útil para historial
+  - Fetches all analyses for a user
+  - Useful for history
 
 ### 6. RoleRepository (app/repositories/role_repo.py)
 
-Extiende `BaseRepository[Role]`.
+Extends `BaseRepository[Role]`.
 
-**Métodos extra:**
+**Extra methods:**
 - `get_by_name(name: str)` → `Role | None`
-  - Busca por nombre canónico de rol
-  - Normalización similar a skills
+  - Looks up by canonical role name
+  - Normalization similar to skills
 
-## Patrón de uso en código
+## Usage pattern in code
 
-### En ingestion (freehire/upserter.py)
+### In ingestion (freehire/upserter.py)
 
 ```python
 class FreehireUpserter:
@@ -173,7 +173,7 @@ class FreehireUpserter:
                 )
 ```
 
-### En un endpoint (api/routes/analyze.py, cuando esté implementado)
+### In an endpoint (api/routes/analyze.py, once implemented)
 
 ```python
 @router.post("/analyze")
@@ -181,10 +181,10 @@ async def analyze_cv(
     request: AnalyzeRequest,
     session: AsyncSession = Depends(get_session)
 ):
-    # Session maneja commit/rollback automáticamente
+    # Session handles commit/rollback automatically
     profile_repo = ProfileRepository(session)
     
-    # Buscar perfil del usuario
+    # Look up the user's profile
     profile = await profile_repo.get_by_user_id(user_id)
     if not profile:
         # Crear uno nuevo
@@ -194,34 +194,34 @@ async def analyze_cv(
             ...
         )
     
-    # Análisis (aún no implementado)
+    # Analysis (not implemented yet)
     analysis = await analysis_repo.create(
         profile_id=profile.id,
         target_role=request.target.role,
         market_fit_score=calculate_fit(...)
     )
     
-    # Aquí la sesión hace commit automáticamente (get_session)
+    # Here the session commits automatically (get_session)
     return analysis
 ```
 
-## Composición de repositorios en servicios
+## Composing repositories in services
 
-Los servicios dependen de repositorios, no de SQLAlchemy directo.
+Services depend on repositories, not on SQLAlchemy directly.
 
 ```python
 class MatchingScorer:
-    """Calcula qué tan bien se ajusta un perfil a un empleo."""
+    """Computes how well a profile fits a job."""
     
     def __init__(self, job_repo: JobRepository, skill_repo: SkillRepository):
         self.jobs = job_repo
         self.skills = skill_repo
     
     async def score(self, profile: Profile, target_role: str) -> float:
-        # Buscar empleos con el rol objetivo
+        # Search jobs matching the target role
         jobs = await self.jobs.get_by_title(target_role)  # (hypothetical)
         
-        # Calcular score según matching de skills
+        # Compute score based on skill matching
         score = 0.0
         for skill in profile.skills:
             # Buscar demanda en el mercado
@@ -229,9 +229,9 @@ class MatchingScorer:
         return score
 ```
 
-## Transacciones: La regla de oro
+## Transactions: The golden rule
 
-**Paso 11 (desde el código):**
+**Step 11 (from the code):**
 
 ```
 Repositorio:   flush()  → SQL push sin confirmar
@@ -240,29 +240,29 @@ Session owner: commit() → CONFIRMACIÓN REAL
               rollback() → DESHACER TODO
 ```
 
-**Ejemplo:** Si en una transacción:
+**Example:** If within one transaction:
 1. `CompanyRepository.create()` → flush ✓
 2. `JobRepository.create()` → flush ✓
 3. `SkillRepository.create()` → ERROR
 
-Entonces:
-- BD ve cambios 1 y 2 enviados (flushed) pero NO confirmados (not committed)
-- SQLAlchemy rollback automático → BD vuelve a estado inicial
-- Cliente recibe error, BD está limpia (no hay estado intermedio)
+Then:
+- The DB sees changes 1 and 2 sent (flushed) but NOT confirmed (not committed)
+- SQLAlchemy rolls back automatically → the DB returns to its initial state
+- The client gets an error, the DB is clean (no intermediate state)
 
-**NO HACER en repositorio:**
+**DO NOT do in a repository:**
 ```python
 await session.commit()  # ❌ PROHIBITED
 ```
 
-**HACER:**
+**DO:**
 ```python
 await session.flush()   # ✓ OK
 ```
 
-## Caching per-run en upserter
+## Per-run caching in the upserter
 
-El upserter es el único que carea una excepción: hace caching local para no re-queryar lo mismo N veces por batch.
+The upserter is the only one that carries an exception: it does local caching to avoid re-querying the same thing N times per batch.
 
 ```python
 class FreehireUpserter:
@@ -283,11 +283,11 @@ class FreehireUpserter:
                 # ... crear si no existe
 ```
 
-**Ventaja:** En un batch de 500 empleos, evita 400+ queries redundantes a la misma empresa.
+**Advantage:** In a batch of 500 jobs, it avoids 400+ redundant queries for the same company.
 
-## Queries personalizadas
+## Custom queries
 
-A veces necesitas algo más complejo que CRUD base.
+Sometimes you need something more complex than base CRUD.
 
 ```python
 class JobRepository(BaseRepository[Job]):
@@ -296,7 +296,7 @@ class JobRepository(BaseRepository[Job]):
         title: str,
         location: str
     ) -> list[Job]:
-        """Busca empleos por título y ubicación."""
+        """Searches jobs by title and location."""
         result = await self.session.execute(
             select(Job).where(
                 (Job.title.ilike(f"%{title}%")) &
@@ -306,11 +306,11 @@ class JobRepository(BaseRepository[Job]):
         return list(result.scalars().all())
 ```
 
-**Nota:** `ilike` = case-insensitive LIKE (PostgreSQL).
+**Note:** `ilike` = case-insensitive LIKE (PostgreSQL).
 
-## Próximos pasos
+## Next steps
 
-Ver:
-- `app/database.py` — Cómo se crean/cierran sesiones
-- `app/models/README.md` — Qué campos tiene cada tabla
-- `app/ingestion/README.md` — Ejemplo real de uso (upserter)
+See:
+- `app/database.py` — How sessions are created/closed
+- `app/models/README.md` — What fields each table has
+- `app/ingestion/README.md` — Real usage example (upserter)

@@ -1,6 +1,6 @@
-# Ingestion - Pipeline de datos de Freehire
+# Ingestion - Freehire data pipeline
 
-## Flujo general
+## Overall flow
 
 ```
 API de Freehire
@@ -14,155 +14,155 @@ Upserter (guarda en BD, idempotente)
 Market Snapshots (agregaciones diarias)
 ```
 
-## Componentes
+## Components
 
-### 1. freehire/client.py - Cliente HTTP a Freehire
+### 1. freehire/client.py - HTTP client for Freehire
 
-**Qué hace:** Obtiene empleos del API de Freehire con paginación y manejo de errores.
+**What it does:** Fetches jobs from the Freehire API with pagination and error handling.
 
-**Características:**
-- Cliente async (`httpx.AsyncClient`)
-- **Reintentos inteligentes:**
-  - Errores transitorios: 429 (límite de rate), 503 (servicio no disponible), errores de red
-  - Espera exponencial: 1-30 segundos entre intentos (tenacity)
-  - Máximo 5 intentos antes de fallar
+**Features:**
+- Async client (`httpx.AsyncClient`)
+- **Smart retries:**
+  - Transient errors: 429 (rate limit), 503 (service unavailable), network errors
+  - Exponential backoff: 1-30 seconds between attempts (tenacity)
+  - Maximum 5 attempts before failing
   
-- **Seguridad:**
-  - Rechaza números JSON no válidos (Infinity, -Infinity, NaN) — previene ataques
-  - Límite de 10 MB por respuesta (previene OOM si upstream está comprometido)
-  - Valida la estructura esperada: `{"data": [...], "meta": {...}}`
+- **Security:**
+  - Rejects invalid JSON numbers (Infinity, -Infinity, NaN) — prevents attacks
+  - 10 MB limit per response (prevents OOM if upstream is compromised)
+  - Validates the expected structure: `{"data": [...], "meta": {...}}`
 
-- **Paginación:**
-  - API limita a 10k registros por consulta (offset + limit ≤ 10,000)
-  - Dataset total: ~2M+ empleos, imposible descargar todo
-  - Estrategia: consultas estrechas con filtros (ej: `posted_within_days=2`)
+- **Pagination:**
+  - API caps queries at 10k records (offset + limit ≤ 10,000)
+  - Total dataset: ~2M+ jobs, impossible to download everything
+  - Strategy: narrow queries with filters (e.g. `posted_within_days=2`)
 
-- **Filtros disponibles:**
-  - `q`: búsqueda por texto
-  - `skills`: filtrar por habilidades (comma-separated OR logic)
-  - `countries`, `regions`, `cities`: ubicación
-  - `salary_min`, `salary_max`: rango salarial
-  - `experience_years_min`, `experience_years_max`: años experiencia
-  - `posted_within_days`: empleos publicados hace N días (ventana incremental)
-  - `visa_sponsorship`: si patrocina visa
-  - `requires_clearance`: si requiere clearance
+- **Available filters:**
+  - `q`: text search
+  - `skills`: filter by skills (comma-separated OR logic)
+  - `countries`, `regions`, `cities`: location
+  - `salary_min`, `salary_max`: salary range
+  - `experience_years_min`, `experience_years_max`: years of experience
+  - `posted_within_days`: jobs posted within the last N days (incremental window)
+  - `visa_sponsorship`: whether it sponsors a visa
+  - `requires_clearance`: whether it requires clearance
   - `sort`: `created_at`, `posted_at`, `view_count`, `salary_min`, `salary_max`
-  - `order`: `asc` o `desc`
+  - `order`: `asc` or `desc`
 
-**Punto de entrada:** `search_jobs()` (una página) o `iter_jobs()` (iteración automática con paginación).
+**Entry point:** `search_jobs()` (one page) or `iter_jobs()` (automatic iteration with pagination).
 
-### 2. freehire/normalizer.py - Normalización de datos brutos
+### 2. freehire/normalizer.py - Raw data normalization
 
-**Qué hace:** Convierte cada registro bruto del API a nuestros modelos (Job, Company, Skill, SalaryObservation).
+**What it does:** Converts each raw API record into our models (Job, Company, Skill, SalaryObservation).
 
-**Principios:**
-- **Nunca lanza excepciones:** Si algo está mal, devuelve `(None, skip_reason)` 
-- **Tolerance a datos defectuosos:** Campos null, tipos inesperados, valores absurdos
-- **Defensive:** sanitización, límites de largo, validación de rangos
+**Principles:**
+- **Never raises exceptions:** If something is wrong, it returns `(None, skip_reason)` 
+- **Tolerant of bad data:** Null fields, unexpected types, absurd values
+- **Defensive:** sanitization, length limits, range validation
 
-**Decisiones críticas en normalización:**
+**Critical normalization decisions:**
 
-| Decisión | Implementación | Por qué |
+| Decision | Implementation | Why |
 |----------|-----------------|--------|
-| **Identidad de empleo** | `external_id` (único de Freehire) | Permite detectar duplicados y actualizaciones |
-| **Identidad empresa** | `external_id = company_slug` fallback: slug del nombre | Normaliza nombres distintos de misma empresa |
-| **Salarios anualizados** | Multiplica por período (hourly×2080, monthly×12, etc.) | Comparabilidad entre diferentes períodos |
-| **Sin conversión moneda** | Guarda moneda original + valor | Datos multinacionales; conversión es análisis, no ingestion |
-| **Cap de habilidades** | Máximo 50 habilidades por empleo | Previene tablas de Skill/JobSkill sin control |
-| **Validación salarial** | 0 < annual < $100M | Rechaza salarios absurdos o negativos |
-| **Sanitización** | Elimina caracteres NUL, reemplaza NaN/Inf con None | Entrada externa = untrusted |
-| **Límites de columna** | Strings truncados según schema (ej: título ≤500 caracteres) | Previene errores de base de datos |
+| **Job identity** | `external_id` (unique in Freehire) | Allows detecting duplicates and updates |
+| **Company identity** | `external_id = company_slug` fallback: slug of the name | Normalizes different names for the same company |
+| **Annualized salaries** | Multiplies by period (hourly×2080, monthly×12, etc.) | Comparability across different periods |
+| **No currency conversion** | Stores original currency + value | Multinational data; conversion is analysis, not ingestion |
+| **Skill cap** | Maximum 50 skills per job | Prevents unbounded Skill/JobSkill tables |
+| **Salary validation** | 0 < annual < $100M | Rejects absurd or negative salaries |
+| **Sanitization** | Removes NUL characters, replaces NaN/Inf with None | External input = untrusted |
+| **Column limits** | Strings truncated per schema (e.g. title ≤500 characters) | Prevents database errors |
 
-**Funciones principales:**
-- `normalize_job(raw_dict)` → `(NormalizedRecord, skip_reason)` o `(None, skip_reason)`
-- `NormalizedRecord` = contenedor con: job, company, skills, salary
+**Main functions:**
+- `normalize_job(raw_dict)` → `(NormalizedRecord, skip_reason)` or `(None, skip_reason)`
+- `NormalizedRecord` = container with: job, company, skills, salary
 
-**Skip reasons comunes:**
-- `not_a_dict`: payload no es diccionario
-- `missing_identity`: no tiene external_id ni slug
-- `missing_title`: título vacío o faltante
-- `missing_company`: sin empresa (algunas queries lo permiten, otras no)
+**Common skip reasons:**
+- `not_a_dict`: payload is not a dictionary
+- `missing_identity`: has neither external_id nor slug
+- `missing_title`: empty or missing title
+- `missing_company`: no company (some queries allow it, others don't)
 
-### 3. freehire/upserter.py - Upsert idempotente
+### 3. freehire/upserter.py - Idempotent upsert
 
-**Qué hace:** Inserta o actualiza registros en la BD garantizando idempotencia (ejecutar 2 veces = mismo resultado que 1 vez).
+**What it does:** Inserts or updates records in the DB guaranteeing idempotency (running twice = same result as running once).
 
-**Orden de operaciones por registro:**
-1. Inserta o busca Company (cache per-run)
-2. Inserta o busca Job (por `external_id`)
-3. Para cada habilidad: inserta o busca Skill (cache per-run)
-4. Relaciona Job ↔ Skill via JobSkill
-5. Inserta SalaryObservation (una por job, source="posted")
+**Order of operations per record:**
+1. Inserts or looks up Company (per-run cache)
+2. Inserts or looks up Job (by `external_id`)
+3. For each skill: inserts or looks up Skill (per-run cache)
+4. Links Job ↔ Skill via JobSkill
+5. Inserts SalaryObservation (one per job, source="posted")
 
-**Idempotencia:**
-- Job.external_id: único, UPDATE si existe
-- Company.external_id (slug): único, reutiliza si existe
-- Skill.name: único, reutiliza si existe
-- JobSkill: (job_id, skill_id) único = aditivo, no duplica
+**Idempotency:**
+- Job.external_id: unique, UPDATE if it exists
+- Company.external_id (slug): unique, reused if it exists
+- Skill.name: unique, reused if it exists
+- JobSkill: (job_id, skill_id) unique = additive, no duplicates
 
-**Savepoints por registro:**
+**Savepoints per record:**
 ```python
-async with session.begin_nested():  # Transacción anidada (savepoint)
-    # Upsert del registro
+async with session.begin_nested():  # Nested transaction (savepoint)
+    # Upsert the record
 ```
-Si un registro falla, solo ése se deshace; el batch continúa. Evita "un registro malo = todo el batch se pierde".
+If a record fails, only that one is rolled back; the batch continues. Avoids "one bad record = the whole batch is lost".
 
 **Stats:**
 - `jobs_inserted`, `jobs_updated`, `jobs_skipped`
 - `companies_created`, `skills_created`, `salaries_upserted`
-- `skip_reasons`: dict con motivos de rechazo
+- `skip_reasons`: dict with rejection reasons
 
-### 4. freehire/scheduler.py - Ejecutor diario
+### 4. freehire/scheduler.py - Daily runner
 
-**Qué hace:** Ejecuta la ingestion automáticamente cada día a una hora UTC fija.
+**What it does:** Runs the ingestion automatically every day at a fixed UTC hour.
 
-**Configuración:**
+**Configuration:**
 - `INGESTION_DAILY_HOUR` (default: 3 = 3 AM UTC)
-- Ciclo: esperar → ejecutar → logging → volver a empezar
+- Cycle: wait → run → logging → start over
 
-**Puntos de entrada:**
-- `run_ingestion_cycle()` → ejecuta una vez (manual o para tests)
-- `run_scheduler()` → loop infinito (producción)
+**Entry points:**
+- `run_ingestion_cycle()` → runs once (manual or for tests)
+- `run_scheduler()` → infinite loop (production)
 
-**Manejo de errores:**
-- Excepciones en el ciclo se loguean pero se tragan (swallow)
-- El loop continúa, reintenta al día siguiente
-- Resiliente a outages transitorios de Freehire o BD
+**Error handling:**
+- Exceptions in the cycle are logged but swallowed
+- The loop continues, retries the next day
+- Resilient to transient Freehire or DB outages
 
-### 5. snapshots/manager.py - Agregaciones de mercado
+### 5. snapshots/manager.py - Market aggregations
 
-**Qué hace:** Crea un `MarketSnapshot` diario con estadísticas agregadas.
+**What it does:** Creates a daily `MarketSnapshot` with aggregated statistics.
 
-**Agregaciones:**
-- Total de empleos, total de empresas
-- Top 50 empleos por habilidad (más demandadas)
-- Top 50 empleos por ubicación (con más oportunidades)
-- Distribución por modo de trabajo (remote/hybrid/onsite)
-- Percentiles salariales (p25, p50, p75) por habilidad
-- Percentiles salariales por ubicación
+**Aggregations:**
+- Total jobs, total companies
+- Top 50 jobs by skill (most demanded)
+- Top 50 jobs by location (with the most opportunities)
+- Distribution by work mode (remote/hybrid/onsite)
+- Salary percentiles (p25, p50, p75) by skill
+- Salary percentiles by location
 
-**Ventana de recencia (recency window):**
+**Recency window:**
 
-Cada snapshot es una "foto" del mercado en su fecha. Para que la foto sea
-limpia, **solo cuenta los empleos que la ingestion vio recientemente**: una
-ventana deslizante de 30 días (`DEFAULT_RECENCY_DAYS`) hacia atrás desde la
-fecha del snapshot, basada en la columna `Job.last_seen_at`.
+Each snapshot is a "photo" of the market on its date. To keep the photo
+clean, **it only counts the jobs the ingestion saw recently**: a sliding
+30-day window (`DEFAULT_RECENCY_DAYS`) backwards from the snapshot
+date, based on the `Job.last_seen_at` column.
 
-- **Qué es `last_seen_at`:** la última vez que la ingestion vio ese empleo en
-  el API de Freehire. El upserter la refresca en CADA avistamiento (tanto al
-  insertar como al actualizar).
-- **Por qué existe la ventana:** sin ella, cada snapshot contaría TODOS los
-  empleos guardados alguna vez, incluyendo ofertas muertas que ya no existen
-  en el API. Los números crecerían para siempre y la foto estaría sucia.
-- **Cómo funciona:** un empleo cuenta solo si
-  `last_seen_at >= (fecha del snapshot - 30 días)`. El parámetro
-  `recency_days` de `create_snapshot()` permite cambiar la ventana.
-- **Los snapshots viejos no se tocan:** la ventana aplica al momento de crear
-  (o recrear) un snapshot; las filas históricas quedan como estaban.
+- **What `last_seen_at` is:** the last time the ingestion saw that job in
+  the Freehire API. The upserter refreshes it on EVERY sighting (both when
+  inserting and when updating).
+- **Why the window exists:** without it, each snapshot would count ALL the
+  jobs ever stored, including dead postings that no longer exist
+  in the API. The numbers would grow forever and the photo would be dirty.
+- **How it works:** a job counts only if
+  `last_seen_at >= (snapshot date - 30 days)`. The `recency_days`
+  parameter of `create_snapshot()` allows changing the window.
+- **Old snapshots are not touched:** the window applies at the moment of creating
+  (or recreating) a snapshot; historical rows stay as they were.
 
-**Idempotencia:** Una snapshot por día. Re-ejecutar el mismo día = actualiza en lugar de duplicar.
+**Idempotency:** One snapshot per day. Re-running on the same day = updates instead of duplicating.
 
-## Ciclo manual (para testing/debugging)
+## Manual cycle (for testing/debugging)
 
 ```python
 from app.database import get_session_factory
@@ -172,39 +172,39 @@ async def test():
     factory = get_session_factory()
     async with factory() as session:
         await run_ingestion_cycle(session)
-        await session.commit()  # Confirmación manual aquí
+        await session.commit()  # Manual commit here
 ```
 
-## Decisiones de ingestion grounded en el código
+## Ingestion decisions grounded in the code
 
-Todas las decisiones anteriores están codificadas:
+All the decisions above are codified:
 
-| Archivo | Línea | Decisión |
+| File | Line | Decision |
 |---------|-------|----------|
-| `normalizer.py:40` | `_PERIOD_TO_ANNUAL` | Multiplicadores de período a anual |
-| `normalizer.py:34` | `_MAX_SKILLS_PER_JOB = 50` | Cap de habilidades |
-| `normalizer.py:37` | `_MAX_ANNUAL_SALARY` | Límite salarial ($100M) |
-| `client.py:40` | `MAX_RESPONSE_BYTES` | Límite 10 MB |
-| `client.py:40` | `MAX_PAGINATION_DEPTH` | Cap 10k registros |
-| `client.py:131-136` | `@retry(...)` | Reintentos con backoff exponencial |
-| `upserter.py` (en línea con savepoints) | `async with session.begin_nested():` | Savepoint por registro |
-| `scheduler.py:59` | `INGESTION_DAILY_HOUR` | Hora UTC fija |
+| `normalizer.py:40` | `_PERIOD_TO_ANNUAL` | Period-to-annual multipliers |
+| `normalizer.py:34` | `_MAX_SKILLS_PER_JOB = 50` | Skill cap |
+| `normalizer.py:37` | `_MAX_ANNUAL_SALARY` | Salary limit ($100M) |
+| `client.py:40` | `MAX_RESPONSE_BYTES` | 10 MB limit |
+| `client.py:40` | `MAX_PAGINATION_DEPTH` | 10k record cap |
+| `client.py:131-136` | `@retry(...)` | Retries with exponential backoff |
+| `upserter.py` (inline with savepoints) | `async with session.begin_nested():` | Savepoint per record |
+| `scheduler.py:59` | `INGESTION_DAILY_HOUR` | Fixed UTC hour |
 
-## Flujo end-to-end: un ciclo completo
+## End-to-end flow: one full cycle
 
-1. **Scheduler dispara** `run_ingestion_cycle()` a las 3 AM UTC
-2. **Client itera empleos** via `iter_jobs(posted_within_days=2)` (últimas 48 horas)
-3. **Normalizer procesa cada** diccionario bruto → `(NormalizedRecord, skip_reason)`
-4. **Upserter persiste** con savepoints: Company → Job → Skills → Salary
-   (y refresca `last_seen_at` de cada empleo visto)
-5. **Stats acumulan** jobs_inserted, jobs_updated, jobs_skipped, skip_reasons
-6. **SnapshotManager crea/actualiza** MarketSnapshot del día, contando solo
-   empleos vistos en los últimos 30 días (ventana de recencia)
-7. **Session.commit()** confirma TODO (o rollback si algo falló)
-8. **Logs** resumen: "Inserted 1234, Updated 567, Skipped 89 (reasons: ...)"
-9. **Loop duerme** hasta mañana a las 3 AM
+1. **Scheduler fires** `run_ingestion_cycle()` at 3 AM UTC
+2. **Client iterates jobs** via `iter_jobs(posted_within_days=2)` (last 48 hours)
+3. **Normalizer processes each** raw dictionary → `(NormalizedRecord, skip_reason)`
+4. **Upserter persists** with savepoints: Company → Job → Skills → Salary
+   (and refreshes `last_seen_at` for each job seen)
+5. **Stats accumulate** jobs_inserted, jobs_updated, jobs_skipped, skip_reasons
+6. **SnapshotManager creates/updates** the day's MarketSnapshot, counting only
+   jobs seen in the last 30 days (recency window)
+7. **Session.commit()** confirms EVERYTHING (or rollback if something failed)
+8. **Logs** summary: "Inserted 1234, Updated 567, Skipped 89 (reasons: ...)"
+9. **Loop sleeps** until tomorrow at 3 AM
 
-Entonces:
-- BD tiene empleos frescos (máximo 48 horas de antigüedad)
-- Análisis de usuarios (endpoint /analyze) consulta datos actuales
-- Snapshots históricas permiten análisis temporal (tendencias)
+So:
+- The DB has fresh jobs (at most 48 hours old)
+- User analysis (the /analyze endpoint) queries current data
+- Historical snapshots enable temporal analysis (trends)

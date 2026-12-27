@@ -1,12 +1,12 @@
-# API - Endpoints y Esquemas
+# API - Endpoints and Schemas
 
-## Endpoints actuales
+## Current endpoints
 
 ### 1. GET /v1/health
 
-**Propósito:** Verificar que la API y la BD están funcionando.
+**Purpose:** Verify that the API and the DB are working.
 
-**Request:** Ninguno (GET sin body).
+**Request:** None (GET with no body).
 
 **Response (200):**
 ```json
@@ -16,17 +16,17 @@
 }
 ```
 
-**Qué verifica:**
-- La API está corriendo
-- La conexión a PostgreSQL funciona (ejecuta `SELECT 1`)
+**What it checks:**
+- The API is running
+- The PostgreSQL connection works (runs `SELECT 1`)
 
-**Uso:** Health checks (Kubernetes, uptime monitoring, etc.)
+**Usage:** Health checks (Kubernetes, uptime monitoring, etc.)
 
-**Archivo:** `app/api/routes/health.py`
+**File:** `app/api/routes/health.py`
 
-### 2. POST /v1/analyze (NO IMPLEMENTADO)
+### 2. POST /v1/analyze (NOT IMPLEMENTED)
 
-**Propósito:** Analizar un CV contra un rol objetivo usando datos de mercado.
+**Purpose:** Analyze a CV against a target role using market data.
 
 **Request body:**
 ```json
@@ -113,13 +113,13 @@
 }
 ```
 
-**Response (501):** Aún no implementado.
+**Response (501):** Not implemented yet.
 
-**Archivo:** `app/api/routes/analyze.py`
+**File:** `app/api/routes/analyze.py`
 
-## Esquemas (app/api/schemas/)
+## Schemas (app/api/schemas/)
 
-### request.py - Validación de entrada
+### request.py - Input validation
 
 **Enums:**
 
@@ -137,12 +137,12 @@ class Seniority(str, Enum):
     PRINCIPAL = "principal"
 
 class AnalysisLevel(str, Enum):
-    BASIC = "basic"        # Rápido, score básico
+    BASIC = "basic"        # Fast, basic score
     STANDARD = "standard"  # Balance
     FULL = "full"          # Detallado, con recomendaciones
 ```
 
-**Modelos:**
+**Models:**
 
 #### TargetRole
 ```python
@@ -151,7 +151,7 @@ class TargetRole(BaseModel):
     location: str | None = None  # "Buenos Aires, Argentina"
     work_mode: WorkMode | None = None
     seniority: Seniority | None = None
-    skills: list[str] = []  # Skills que buscamos en el rol
+    skills: list[str] = []  # Skills we look for in the role
 ```
 
 #### AnalysisConfig
@@ -168,20 +168,20 @@ class AnalysisConfig(BaseModel):
 #### AnalyzeRequest
 ```python
 class AnalyzeRequest(BaseModel):
-    cv: str  # min 100 caracteres
+    cv: str  # min 100 characters
     target: TargetRole
     analysis: AnalysisConfig = AnalysisConfig()  # Default si no se proporciona
 ```
 
-### response.py - Esquemas de salida
+### response.py - Output schemas
 
-**Modelos:**
+**Models:**
 
 #### MarketFit
 ```python
 class MarketFit(BaseModel):
-    current: float  # 0-100, qué tan bien se ajusta ahora
-    potential: float  # 0-100, si aprende skills críticas
+    current: float  # 0-100, how well it fits today
+    potential: float  # 0-100, if critical skills are learned
     breakdown: dict[str, float]  # Componentes: skill_match, experience_match, ...
 ```
 
@@ -189,9 +189,9 @@ class MarketFit(BaseModel):
 ```python
 class SkillGap(BaseModel):
     skill: str
-    priority: int  # 1=crítica, 5=baja
-    market_demand: int  # Cuántos empleos requieren esta skill
-    match_impact: float  # Cuánto subiría el fit (0-100)
+    priority: int  # 1=critical, 5=low
+    market_demand: int  # How many jobs require this skill
+    match_impact: float  # How much the fit would improve (0-100)
     learning_time_months: int
 ```
 
@@ -207,7 +207,7 @@ class SalaryEstimate(BaseModel):
 ```python
 class SalaryPremium(BaseModel):
     skill: str
-    delta: int  # Delta salarial (USD) si posee la skill
+    delta: int  # Salary delta (USD) if the skill is owned
 ```
 
 #### UnlockedOpportunity
@@ -239,9 +239,9 @@ class AnalyzeResponse(BaseModel):
     confidence: dict[str, str]  # {"market_fit": "high", ...}
 ```
 
-## Cómo agregar un nuevo endpoint
+## How to add a new endpoint
 
-1. **Crear archivo en `app/api/routes/`:**
+1. **Create a file in `app/api/routes/`:**
    ```python
    from fastapi import APIRouter
    
@@ -249,37 +249,37 @@ class AnalyzeResponse(BaseModel):
    
    @router.get("/your-endpoint")
    async def your_endpoint(...):
-       """Descripción clara."""
+       """Clear description."""
        pass
    ```
 
-2. **Definir esquemas si es necesario:**
-   - Inputs en `app/api/schemas/request.py`
-   - Outputs en `app/api/schemas/response.py`
+2. **Define schemas if needed:**
+   - Inputs in `app/api/schemas/request.py`
+   - Outputs in `app/api/schemas/response.py`
 
-3. **Registrar en `app/main.py`:**
+3. **Register it in `app/main.py`:**
    ```python
    from app.api.routes import your_feature
    
    app.include_router(your_feature.router, prefix=settings.API_PREFIX)
    ```
 
-4. **Usar dependencias FastAPI:**
+4. **Use FastAPI dependencies:**
    ```python
    @router.get("/jobs/{job_id}")
    async def get_job(
        job_id: int,
        session: AsyncSession = Depends(get_session)
    ):
-       # session maneja commit/rollback automáticamente
+       # session handles commit/rollback automatically
        repo = JobRepository(session)
        job = await repo.get_by_id(job_id)
        return job
    ```
 
-## Validación automática (Pydantic)
+## Automatic validation (Pydantic)
 
-FastAPI + Pydantic validan tipos y rangos automáticamente.
+FastAPI + Pydantic validate types and ranges automatically.
 
 ```python
 # Invalid request → 422 Unprocessable Entity
@@ -295,7 +295,7 @@ POST /v1/analyze
 
 ## Error handling
 
-Global exception handler en `app/main.py`:
+Global exception handler in `app/main.py`:
 
 ```python
 @app.exception_handler(Exception)
@@ -309,25 +309,25 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 ```
 
-**En producción (DEBUG=False):** Los errores internos se ocultan, solo se retorna mensaje genérico.
+**In production (DEBUG=False):** Internal errors are hidden, only a generic message is returned.
 
-**En desarrollo (DEBUG=True):** Se retorna el traceback completo.
+**In development (DEBUG=True):** The full traceback is returned.
 
 ## CORS
 
-Configurado en `app/main.py`:
+Configured in `app/main.py`:
 
 ```python
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # ⚠️ Restringir en producción
+    allow_origins=["*"],  # ⚠️ Restrict in production
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 ```
 
-**En producción:** Cambiar a:
+**In production:** Change it to:
 ```python
 allow_origins=[
     "https://yourdomain.com",
@@ -335,28 +335,28 @@ allow_origins=[
 ]
 ```
 
-## Documentación automática
+## Automatic documentation
 
-FastAPI genera docs automáticamente:
-- Swagger UI: `/docs` (si `DEBUG=True`)
-- ReDoc: `/redoc` (si `DEBUG=True`)
+FastAPI generates docs automatically:
+- Swagger UI: `/docs` (if `DEBUG=True`)
+- ReDoc: `/redoc` (if `DEBUG=True`)
 
-En producción (`DEBUG=False`), estos se desactivan por seguridad.
+In production (`DEBUG=False`), these are disabled for security.
 
-## Pruebas de endpoint
+## Endpoint testing
 
 ```bash
 # Health check
 curl http://localhost:8000/v1/health
 
-# Análisis (aún 501)
+# Analysis (still 501)
 curl -X POST http://localhost:8000/v1/analyze \
   -H "Content-Type: application/json" \
   -d '{"cv": "Long CV text...", "target": {"role": "..."}}'
 ```
 
-## Próximos pasos documentados
+## Next steps documented
 
-Ver:
-- `app/services/README.md` — Servicios que procesan lógica (aún stubs)
-- `app/models/README.md` — Esquemas de BD detrás de estos modelos Pydantic
+See:
+- `app/services/README.md` — Services that run the logic (still stubs)
+- `app/models/README.md` — DB schemas behind these Pydantic models
