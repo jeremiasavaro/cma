@@ -1,62 +1,62 @@
-# Career Fit Intelligence API - Mapa General
+# Career Fit Intelligence API - General Map
 
-## ¿Qué es esta aplicación?
+## What is this application?
 
-Es una API que analiza el perfil profesional de una persona (CV) contra el mercado laboral actual para determinar:
-- Qué tan bien se ajusta a un rol objetivo
-- Qué habilidades le faltan
-- Cuál sería su salario esperado
-- Qué nuevas oportunidades se abrirían si aprende ciertas habilidades
+It is an API that analyzes a person's professional profile (CV) against the current job market to determine:
+- How well they fit a target role
+- Which skills they are missing
+- What their expected salary would be
+- What new opportunities would open up if they learn certain skills
 
-La aplicación obtiene datos de empleos reales de Freehire, los normaliza y los almacena en PostgreSQL.
+The application fetches real job data from Freehire, normalizes it, and stores it in PostgreSQL.
 
-## Estructura de carpetas
+## Folder structure
 
 ```
 app/
-├── config.py              # Configuración central (DB URL, API keys, etc.)
-├── database.py            # Conexión a PostgreSQL y sesiones
+├── config.py              # Central configuration (DB URL, API keys, etc.)
+├── database.py            # PostgreSQL connection and sessions
 ├── main.py                # FastAPI application factory
 │
-├── models/                # Tablas de base de datos (15 total)
-│   ├── job.py            # Empleos del API de Freehire
-│   ├── company.py        # Empresas
-│   ├── skill.py          # Habilidades normalizadas
-│   ├── role.py           # Roles/puestos normalizados
-│   ├── salary_observation.py  # Observaciones salariales
-│   ├── market_snapshot.py     # Agregaciones diarias del mercado
-│   ├── profile.py        # Perfiles de usuarios
-│   ├── analysis.py       # Análisis de usuarios
-│   ├── job_skill.py      # Relación: empleo ↔ habilidad
-│   ├── job_role.py       # Relación: empleo ↔ rol
+├── models/                # Database tables (15 total)
+│   ├── job.py            # Jobs from the Freehire API
+│   ├── company.py        # Companies
+│   ├── skill.py          # Normalized skills
+│   ├── role.py           # Normalized roles/positions
+│   ├── salary_observation.py  # Salary observations
+│   ├── market_snapshot.py     # Daily market aggregations
+│   ├── profile.py        # User profiles
+│   ├── analysis.py       # User analyses
+│   ├── job_skill.py      # Relation: job ↔ skill
+│   ├── job_role.py       # Relation: job ↔ role
 │   └── ...
 │
-├── repositories/          # Capa de acceso a datos
-│   ├── base.py           # BaseRepository (CRUD genérico)
-│   ├── job_repo.py       # Repositorio para empleos
-│   ├── skill_repo.py     # Repositorio para habilidades
-│   ├── company_repo.py   # Repositorio para empresas
+├── repositories/          # Data-access layer
+│   ├── base.py           # BaseRepository (generic CRUD)
+│   ├── job_repo.py       # Repository for jobs
+│   ├── skill_repo.py     # Repository for skills
+│   ├── company_repo.py   # Repository for companies
 │   └── ...
 │
-├── api/                   # Endpoints HTTP
+├── api/                   # HTTP endpoints
 │   ├── routes/
-│   │   ├── health.py     # GET /v1/health (verificación básica)
-│   │   └── analyze.py    # POST /v1/analyze (análisis de CV)
+│   │   ├── health.py     # GET /v1/health (basic check)
+│   │   └── analyze.py    # POST /v1/analyze (CV analysis)
 │   └── schemas/
-│       ├── request.py    # Esquemas de entrada (validación Pydantic)
-│       └── response.py   # Esquemas de salida
+│       ├── request.py    # Input schemas (Pydantic validation)
+│       └── response.py   # Output schemas
 │
-├── services/              # Lógica de negocio (parcialmente implementada)
+├── services/              # Business logic (partially implemented)
 │   ├── llm/
-│   │   ├── client.py     # Cliente LLM (Groq/OpenAI)
-│   │   ├── prompts.py    # Templates de prompts
-│   │   └── schemas.py    # Esquemas internos LLM
+│   │   ├── client.py     # LLM client (Groq/OpenAI)
+│   │   ├── prompts.py    # Prompt templates
+│   │   └── schemas.py    # Internal LLM schemas
 │   └── cv/
-│       ├── extractor.py  # Extrae estructura del CV (stub)
-│       ├── normalizer.py # Normaliza habilidades
-│       └── schemas.py    # Esquemas de CV
+│       ├── extractor.py  # Extracts structure from the CV (stub)
+│       ├── normalizer.py # Normalizes skills
+│       └── schemas.py    # CV schemas
 │
-└── ingestion/             # Pipeline de carga de datos de Freehire
+└── ingestion/             # Freehire data-loading pipeline
     └── freehire/
         ├── client.py     # Cliente HTTP a API de Freehire
         ├── normalizer.py # Convierte registros brutos a nuestros modelos
@@ -66,51 +66,51 @@ app/
             └── manager.py # Agregaciones diarias de mercado
 ```
 
-## Cómo arranca la aplicación
+## How the application starts
 
-1. **Punto de entrada:** `app/main.py` define `create_app()`, que es una función factory de FastAPI
-2. **Lifespan (inicio/cierre):**
-   - Al iniciar: `init_db()` crea todas las tablas en PostgreSQL
-   - Al cerrar: `close_db()` libera la conexión
-3. **Rutas (routers):**
-   - `/v1/health` → `app/api/routes/health.py` (verificación)
-   - `/v1/analyze` → `app/api/routes/analyze.py` (análisis principal, aún no implementado)
-4. **Middleware:** CORS habilitado para todas las fuentes (restricción necesaria en producción)
+1. **Entry point:** `app/main.py` defines `create_app()`, which is a FastAPI factory function
+2. **Lifespan (startup/shutdown):**
+   - On startup: `init_db()` creates all tables in PostgreSQL
+   - On shutdown: `close_db()` releases the connection
+3. **Routes (routers):**
+   - `/v1/health` → `app/api/routes/health.py` (health check)
+   - `/v1/analyze` → `app/api/routes/analyze.py` (main analysis, not implemented yet)
+4. **Middleware:** CORS enabled for all origins (needs to be restricted in production)
 
-## Convención de transacciones (Paso 11)
+## Transaction convention (Step 11)
 
-**Regla crítica:** Las transacciones son ATÓMICAS a nivel de sesión.
+**Critical rule:** Transactions are ATOMIC at the session level.
 
 ```
-Usuario/Scheduler
+User/Scheduler
     ↓
-FastAPI request (crea sesión)
+FastAPI request (creates the session)
     ↓
-Repositories (flush only, nunca commit)
+Repositories (flush only, never commit)
     ↓
-Services (flush only, nunca commit)
+Services (flush only, never commit)
     ↓
-Session owner: commit si OK, rollback si error
+Session owner: commit on success, rollback on error
 ```
 
-**Por qué:**
-- Una sesión = una transacción = un cambio atómico en BD
-- Los repositorios hacen `flush()` para enviar cambios sin confirmar
-- El commit ocurre en UN SOLO LUGAR: la sesión que la crea
-- Si algo falla, todo se deshace (rollback automático)
+**Why:**
+- One session = one transaction = one atomic change in the DB
+- Repositories call `flush()` to send changes without committing
+- The commit happens in ONE SINGLE PLACE: the session that creates it
+- If anything fails, everything is undone (automatic rollback)
 
-Ver `app/database.py::get_session()` para la implementación.
+See `app/database.py::get_session()` for the implementation.
 
-## Rol de config.py
+## Role of config.py
 
-Centraliza TODA la configuración:
-- Base de datos (DATABASE_URL, pool size)
-- API de Freehire (BASE_URL, timeouts)
-- LLM (provider, API key, modelo)
-- Análisis (profundidad, límites)
+Centralizes ALL configuration:
+- Database (DATABASE_URL, pool size)
+- Freehire API (BASE_URL, timeouts)
+- LLM (provider, API key, model)
+- Analysis (depth, limits)
 - Logging
 
-Usa Pydantic Settings: lee `.env`, valida tipos, usa defaults.
+Uses Pydantic Settings: reads `.env`, validates types, uses defaults.
 
 ```python
 from app.config import get_settings
@@ -118,22 +118,22 @@ settings = get_settings()  # Instancia singleton
 print(settings.DATABASE_URL)
 ```
 
-## Rol de database.py
+## Role of database.py
 
-Gestiona la conexión a PostgreSQL:
-- `get_engine()` → singleton AsyncEngine (conexión pool)
+Manages the PostgreSQL connection:
+- `get_engine()` → singleton AsyncEngine (connection pool)
 - `get_session_factory()` → singleton async_sessionmaker
-- `get_session()` → dependency FastAPI (crea sesión + cierra automáticamente)
-- `init_db()` → crea tablas (llamado al iniciar)
-- `close_db()` → libera conexiones (llamado al cerrar)
+- `get_session()` → FastAPI dependency (creates session + closes it automatically)
+- `init_db()` → creates tables (called on startup)
+- `close_db()` → releases connections (called on shutdown)
 
 SQLAlchemy 2.0 async (`asyncpg`).
 
-## Próximos pasos documentados
+## Next steps documented
 
-Ver:
-- `app/ingestion/README.md` — Flujo completo de carga de datos
-- `app/models/README.md` — Qué guarda cada tabla
-- `app/repositories/README.md` — Capa de acceso a datos
-- `app/api/README.md` — Endpoints y esquemas
-- `app/services/README.md` — Servicios (LLM, extracción CV)
+See:
+- `app/ingestion/README.md` — Full data ingestion flow
+- `app/models/README.md` — What each table stores
+- `app/repositories/README.md` — Data access layer
+- `app/api/README.md` — Endpoints and schemas
+- `app/services/README.md` — Services (LLM, CV extraction)

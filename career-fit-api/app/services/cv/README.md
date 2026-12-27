@@ -1,138 +1,138 @@
-# CV - Del texto de un CV a un perfil estructurado
+# CV - From CV text to a structured profile
 
-Esta carpeta convierte el texto que pega el usuario en un `UserProfile` (skills, experiencia,
-educación, seniority, ...). **No guarda nada en la base de datos**: eso es la subfase 14.E.
+This folder turns the text the user pastes into a `UserProfile` (skills, experience,
+education, seniority, ...). **It stores nothing in the database**: that is subphase 14.E.
 
-## Archivos
+## Files
 
-| Archivo | Para qué sirve |
-|---------|----------------|
-| `extractor.py` | ¿Quién coordina? `CVExtractor`: validar entrada → LLM → validar respuesta → normalizar |
-| `extraction_schema.py` | ¿Qué formato le pido al LLM? `CV_EXTRACTION_SCHEMA` (el JSON schema que se manda a Groq) |
-| `postprocess.py` | ¿Cómo limpio lo que devolvió el LLM? Seniority válido, topes de tamaño, juntar skills duplicadas |
-| `errors.py` | ¿Qué errores puede lanzar? `CVExtractionError`, `CVInputError`, `CVTooLongError` |
-| `normalizer.py` | `SkillNormalizer`: traduce nombres de skills sueltos al nombre canónico de la tabla `skills` |
-| `schemas.py` | Los modelos Pydantic: `UserProfile`, `Skill`, `ExperienceRecord`, `Education` (más `Seniority` y `ALLOWED_SENIORITY`, la única fuente de verdad de la escala de seniority) |
-| `__init__.py` | Reexporta lo público: `from app.services.cv import CVExtractor, UserProfile, ...` |
+| File | What it's for |
+|------|---------------|
+| `extractor.py` | Who coordinates? `CVExtractor`: validate input → LLM → validate response → normalize |
+| `extraction_schema.py` | What format do I ask the LLM for? `CV_EXTRACTION_SCHEMA` (the JSON schema sent to Groq) |
+| `postprocess.py` | How do I clean up what the LLM returned? Valid seniority, size caps, merging duplicate skills |
+| `errors.py` | What errors can it raise? `CVExtractionError`, `CVInputError`, `CVTooLongError` |
+| `normalizer.py` | `SkillNormalizer`: translates loose skill names into the canonical name from the `skills` table |
+| `schemas.py` | The Pydantic models: `UserProfile`, `Skill`, `ExperienceRecord`, `Education` (plus `Seniority` and `ALLOWED_SENIORITY`, the single source of truth for the seniority scale) |
+| `__init__.py` | Re-exports the public API: `from app.services.cv import CVExtractor, UserProfile, ...` |
 
-Regla del proyecto: un archivo, una responsabilidad; docstrings cortos que dicen *qué hace* la
-unidad. La explicación de fondo vive acá, no en el código.
+Project rule: one file, one responsibility; short docstrings that say *what* the
+unit does. The background explanation lives here, not in the code.
 
-## Flujo
+## Flow
 
 ```
-CV (texto)
- 1. Limpiar entrada: sacar caracteres NUL, rechazar vacío o más largo que CV_MAX_CHARS (50.000)
- 2. prompts.build_cv_extraction_prompt()     (ver ../llm/README.md)
- 3. LLMClient.structured_output()  ──► Groq ──► JSON que cumple CV_EXTRACTION_SCHEMA
- 4. UserProfile.model_validate()             Pydantic: la respuesta del LLM NO es de confianza
- 5. Seniority válido (si no, "mid") y topes de tamaño de las listas de experiencia/educación/roles
- 6. Normalizar skills contra la tabla `skills`, juntar duplicados y recién ahí aplicar el tope de
-    50 skills (así los duplicados no desplazan skills distintas)
+CV (text)
+ 1. Clean the input: strip NUL characters, reject empty or longer than CV_MAX_CHARS (50,000)
+ 2. prompts.build_cv_extraction_prompt()     (see ../llm/README.md)
+ 3. LLMClient.structured_output()  ──► Groq ──► JSON that satisfies CV_EXTRACTION_SCHEMA
+ 4. UserProfile.model_validate()             Pydantic: the LLM's response is NOT trusted
+ 5. Valid seniority (otherwise "mid") and size caps on the experience/education/roles lists
+ 6. Normalize skills against the `skills` table, merge duplicates and only then apply the
+    50-skill cap (so duplicates don't push out distinct skills)
  ──► UserProfile
 ```
 
-## Decisiones importantes
+## Important decisions
 
-- **Schema escrito a mano** (`CV_EXTRACTION_SCHEMA`): el modo estricto de Groq necesita un formato
-  muy específico (todas las claves en `required`, `additionalProperties: false`, sin `$ref` ni
-  `default`) y el que genera Pydantic (`model_json_schema()`) usa `anyOf`/`$defs`/`default`, así que
-  no lo cumple. Un test verifica que sus campos coincidan con los de `UserProfile`, así no se
-  desincronizan.
-- **Defensa contra prompt injection**: el prompt le dice al modelo que el CV son *datos* y no
-  instrucciones, y lo encierra entre `<cv_text>...</cv_text>`. Si el CV trae un `</cv_text>`
-  propio se neutraliza para que no pueda "salirse" del bloque.
-- **Años de experiencia: fuera de 0–100 o no finitos → `None`**: `json.loads('1e999')` devuelve
-  `inf` sin pasar por el filtro de valores no finitos, así que `Skill.years_experience` lo
-  convierte en `None` (igual que los negativos o mayores a 100). Un número absurdo no tira todo
-  el perfil, y `inf` nunca llega a la base. El límite no está en `CV_EXTRACTION_SCHEMA`
-  (`minimum`/`maximum`) porque no sabemos si el modo estricto de Groq lo acepta.
-- **Caracteres de control en todos los textos**: los modelos de `schemas.py` quitan caracteres de
-  control (incluido NUL, que Postgres rechaza) de **todos** los campos de texto, no solo de los
-  nombres de skills. Está en los modelos y no en el extractor para proteger a cualquier código
-  que los use después (ej. al guardar perfiles en 14.E). Tabs y saltos de línea se conservan.
-- **Seniority inválido → `"mid"`**: si el modelo devuelve algo fuera de
-  `junior/mid/senior/lead` (por ejemplo "Mid-Level"), no se descarta todo el perfil: seniority es un
-  campo entre muchos y fallar por eso tiraría un buen perfil. Se usa `"mid"` (el punto medio de la
-  escala) y se deja un warning en el log.
-- **Respuesta que no cumple `UserProfile`** → `CVExtractionError`. El mensaje dice *qué campo*
-  falló, pero nunca incluye valores (podrían ser datos personales).
-- **Topes con aviso**: si algún tope recorta la respuesta del LLM se loguea un warning con
-  cantidades (nunca contenido).
-- **Privacidad**: nunca se loguea el texto del CV ni el perfil; solo largos y cantidades.
+- **Hand-written schema** (`CV_EXTRACTION_SCHEMA`): Groq's strict mode needs a very specific
+  format (every key in `required`, `additionalProperties: false`, no `$ref` or
+  `default`), and the one Pydantic generates (`model_json_schema()`) uses `anyOf`/`$defs`/`default`, so
+  it doesn't satisfy it. A test verifies that its fields match those of `UserProfile`, so they
+  don't drift apart.
+- **Defense against prompt injection**: the prompt tells the model that the CV is *data*, not
+  instructions, and wraps it in `<cv_text>...</cv_text>`. If the CV contains a `</cv_text>` of
+  its own, it is neutralized so it can't "escape" the block.
+- **Years of experience: outside 0–100 or non-finite → `None`**: `json.loads('1e999')` returns
+  `inf` without going through the non-finite-value filter, so `Skill.years_experience` turns it
+  into `None` (same as negatives or values above 100). An absurd number doesn't throw away the whole
+  profile, and `inf` never reaches the database. The limit isn't in `CV_EXTRACTION_SCHEMA`
+  (`minimum`/`maximum`) because we don't know whether Groq's strict mode accepts it.
+- **Control characters in all text fields**: the models in `schemas.py` strip control
+  characters (including NUL, which Postgres rejects) from **all** text fields, not just
+  skill names. This lives in the models rather than the extractor to protect any code
+  that uses them later (e.g. when saving profiles in 14.E). Tabs and newlines are kept.
+- **Invalid seniority → `"mid"`**: if the model returns something outside
+  `junior/mid/senior/lead` (for example "Mid-Level"), the whole profile isn't discarded: seniority is
+  one field among many, and failing over it would throw away a good profile. `"mid"` (the midpoint of
+  the scale) is used and a warning is logged.
+- **Response that doesn't satisfy `UserProfile`** → `CVExtractionError`. The message says *which
+  field* failed, but never includes values (they could be personal data).
+- **Caps with a warning**: if any cap trims the LLM's response, a warning is logged with
+  counts (never content).
+- **Privacy**: the CV text and the profile are never logged; only lengths and counts.
 
-## Dónde está cada paso de la limpieza (`postprocess.py`)
+## Where each cleanup step lives (`postprocess.py`)
 
-- `coerce_seniority`: deja el seniority en minúsculas o cae a `"mid"`.
-- `cap_profile_lists`: topes para experiencia (30), educación (15) y roles/idiomas/industrias (30
-  c/u). Son defensas contra una respuesta enorme del LLM (que no es de confianza).
-- `normalize_profile_skills`: normaliza nombres, junta duplicados (se queda con más años) y
-  **recién después** aplica el tope de 50 skills; así los duplicados y vacíos no desplazan skills
-  distintas. Hace lo mismo con `skills_used` de cada trabajo (tope 30). El tope de skills (50)
-  coincide con el de ingesta (`_MAX_SKILLS_PER_JOB`).
-- La normalización se guarda en memoria por nombre, así que procesar la respuesta completa del LLM
-  sigue siendo barato.
+- `coerce_seniority`: lowercases the seniority or falls back to `"mid"`.
+- `cap_profile_lists`: caps for experience (30), education (15) and roles/languages/industries (30
+  each). These are defenses against a huge response from the LLM (which is not trusted).
+- `normalize_profile_skills`: normalizes names, merges duplicates (keeping the most years) and
+  **only then** applies the 50-skill cap; this way duplicates and empties don't push out distinct
+  skills. It does the same with each job's `skills_used` (cap 30). The skill cap (50)
+  matches the ingestion one (`_MAX_SKILLS_PER_JOB`).
+- Normalization is cached in memory by name, so processing the LLM's full response
+  stays cheap.
 
-## Errores
+## Errors
 
-| Excepción | Cuándo |
-|-----------|--------|
-| `CVInputError` | CV vacío (después de limpiar) |
-| `CVTooLongError` (hereda de `CVInputError`) | CV más largo que `CV_MAX_CHARS` |
-| `CVExtractionError` | La respuesta del LLM no cumple `UserProfile` |
-| `LLMError` y subclases | Falló la llamada al LLM (falta de API key, límite de uso, red caída, respuesta cortada por `LLM_MAX_TOKENS` → `LLMTruncatedError`, ...) |
+| Exception | When |
+|-----------|------|
+| `CVInputError` | Empty CV (after cleaning) |
+| `CVTooLongError` (inherits from `CVInputError`) | CV longer than `CV_MAX_CHARS` |
+| `CVExtractionError` | The LLM's response doesn't satisfy `UserProfile` |
+| `LLMError` and subclasses | The LLM call failed (missing API key, rate limit, network down, response cut off by `LLM_MAX_TOKENS` → `LLMTruncatedError`, ...) |
 
-## Cómo se normalizan las skills
+## How skills are normalized
 
-Un CV dice "python", "Postgres SQL" o "Rust"; la tabla `skills` tiene nombres canónicos
-("Python", "PostgreSQL"). Para cada nombre, en este orden:
+A CV says "python", "Postgres SQL" or "Rust"; the `skills` table has canonical names
+("Python", "PostgreSQL"). For each name, in this order:
 
-1. **Coincidencia exacta** sin importar mayúsculas ("python" → "Python").
-2. **Coincidencia aproximada** con `difflib` (librería estándar) y similitud ≥ 0.85
-   ("Postgres SQL" → "PostgreSQL"). Es deliberadamente conservadora, porque una skill mal unida
-   es peor que una no unida. Se salta por completo cuando el nombre:
-   - tiene dígitos o punto ("nuxt.js" no es "Next.js", "Python 3" queda como está);
-   - tiene menos de 7 caracteres ("Scalaz" no es "Scala").
+1. **Exact match** ignoring case ("python" → "Python").
+2. **Approximate match** with `difflib` (standard library) and similarity ≥ 0.85
+   ("Postgres SQL" → "PostgreSQL"). It is deliberately conservative, because a wrongly merged
+   skill is worse than an unmerged one. It is skipped entirely when the name:
+   - has digits or a dot ("nuxt.js" is not "Next.js", "Python 3" stays as is);
+   - has fewer than 7 characters ("Scalaz" is not "Scala").
 
-   Además solo se compara contra nombres que empiezan con la misma letra (evita "Preact" →
-   "React") y cuyo largo difiere a lo sumo ±25 %.
-3. **Sin coincidencia**: se conserva el nombre limpio tal cual. Una skill desconocida igual dice
-   algo del usuario (la tabla no es exhaustiva), así que no se descarta.
+   It also only compares against names that start with the same letter (avoids "Preact" →
+   "React") and whose length differs by at most ±25%.
+3. **No match**: the cleaned name is kept as is. An unknown skill still says
+   something about the user (the table is not exhaustive), so it isn't discarded.
 
-El resultado de cada nombre se guarda en memoria (por nombre en minúsculas), así que repetirlo no
-vuelve a calcular. Después se eliminan duplicados (si hay repetidas, se queda con más años de experiencia). Solo se
-usan skills activas (`is_active = true`). La lógica de matching (`SkillNormalizer`) es pura: recibe
-la lista de nombres canónicos, y la lectura de la base está aparte
-(`SkillNormalizer.from_repository`), por eso se puede probar sin DB.
+The result for each name is cached in memory (keyed by lowercased name), so repeats don't
+recompute. Duplicates are then removed (if there are repeats, the one with the most years of experience is kept). Only
+active skills (`is_active = true`) are used. The matching logic (`SkillNormalizer`) is pure: it receives
+the list of canonical names, and the database read is separate
+(`SkillNormalizer.from_repository`), which is why it can be tested without a DB.
 
-## Uso y ciclo de vida del cliente
+## Usage and client lifecycle
 
-`LLMClient` tiene un pool de conexiones HTTP que hay que cerrar. Quién lo cierra depende de quién
-lo creó:
+`LLMClient` has an HTTP connection pool that must be closed. Who closes it depends on who
+created it:
 
 ```python
-# Patrón recomendado: un LLMClient compartido, creado y cerrado por quien lo usa.
+# Recommended pattern: one shared LLMClient, created and closed by whoever uses it.
 async with LLMClient() as llm:
     extractor = CVExtractor(llm, SkillRepository(session))
-    perfil = await extractor.extract(texto_cv)
+    profile = await extractor.extract(cv_text)
 
-# Si no pasás cliente, el extractor crea el suyo y es responsable de cerrarlo:
+# If you don't pass a client, the extractor creates its own and is responsible for closing it:
 async with CVExtractor(skill_repo=SkillRepository(session)) as extractor:
-    perfil = await extractor.extract(texto_cv)
+    profile = await extractor.extract(cv_text)
 ```
 
-`CVExtractor` se puede usar con `async with` o llamando `aclose()`; cierra el cliente **solo si lo creó él**; un cliente recibido por
-parámetro nunca se cierra desde acá. No crees un extractor (ni un `LLMClient`) por request sin
-cerrarlo: cada uno deja un pool abierto.
+`CVExtractor` can be used with `async with` or by calling `aclose()`; it closes the client **only if it created it**; a client received as a
+parameter is never closed from here. Don't create an extractor (or an `LLMClient`) per request without
+closing it: each one leaves an open pool.
 
-> Próximamente (subfase 14.E): el `LLMClient` será un singleton creado y cerrado en el lifespan
-> de FastAPI y se inyectará con `Depends`. Todavía no está conectado.
+> Coming soon (subphase 14.E): the `LLMClient` will be a singleton created and closed in the FastAPI
+> lifespan and injected with `Depends`. It isn't wired up yet.
 
-Si no se pasa `skill_repo`, las skills solo se limpian y deduplican (sin canonizar) y se loguea
-un warning; en producción hay que pasarlo siempre.
+If `skill_repo` isn't passed, skills are only cleaned and deduplicated (not canonicalized) and a
+warning is logged; in production it must always be passed.
 
 ## Tests
 
-- `tests/unit/test_cv_extractor.py`: extractor con un LLM falso (sin red).
-- `tests/unit/test_skill_matching.py`: matching puro.
-- `tests/integration/test_skill_normalization_db.py`: contra Postgres real (se salta si no hay).
+- `tests/unit/test_cv_extractor.py`: extractor with a fake LLM (no network).
+- `tests/unit/test_skill_matching.py`: pure matching.
+- `tests/integration/test_skill_normalization_db.py`: against a real Postgres (skipped if unavailable).

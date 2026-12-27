@@ -1,110 +1,110 @@
-# Market - El "recorte de mercado" para un rol objetivo
+# Market - The "market slice" for a target role
 
-Dado un rol objetivo (por ejemplo "Backend Engineer"), esta carpeta devuelve dos cosas:
+Given a target role (for example "Backend Engineer"), this folder returns two things:
 
-1. Las ofertas de trabajo recientes que se parecen a ese rol.
-2. Cuánta demanda tiene cada skill dentro de esas ofertas.
+1. The recent job postings that look like that role.
+2. How much demand each skill has within those postings.
 
-A eso lo llamamos el **market slice** (recorte de mercado). Es solo lectura: **no escribe en la base
-de datos ni toca la ingesta** (la ingesta es lo que carga las ofertas; esto solo las consulta).
+We call that the **market slice**. It is read-only: **it does not write to the database
+or touch ingestion** (ingestion is what loads the postings; this only queries them).
 
-## Archivos
+## Files
 
-| Archivo | Para qué sirve |
-|---------|----------------|
-| `service.py` | La puerta de entrada: `MarketService.get_market_slice(...)`. Junta búsqueda + demanda y devuelve un `MarketSlice` |
-| `job_search.py` | Busca las ofertas que coinciden con el rol y los filtros. **Es el único archivo que sabe cómo se hace el matching** |
-| `demand.py` | Cuenta qué fracción de las ofertas pide cada skill. Es código puro: no usa la base de datos |
-| `schemas.py` | Los modelos Pydantic de entrada y salida (`MarketCriteria`, `MatchedJob`, `JobSearchResult`, `SkillDemand`, `MarketSlice`) |
-| `__init__.py` | Reexporta lo público con imports perezosos (PEP 562), igual que `cv/` y `llm/`: importar `demand` o `schemas` no carga SQLAlchemy |
+| File | What it's for |
+|------|---------------|
+| `service.py` | The entry point: `MarketService.get_market_slice(...)`. Combines search + demand and returns a `MarketSlice` |
+| `job_search.py` | Finds the postings that match the role and the filters. **It is the only file that knows how matching is done** |
+| `demand.py` | Counts what fraction of the postings asks for each skill. It is pure code: it does not use the database |
+| `schemas.py` | The input and output Pydantic models (`MarketCriteria`, `MatchedJob`, `JobSearchResult`, `SkillDemand`, `MarketSlice`) |
+| `__init__.py` | Re-exports the public API with lazy imports (PEP 562), same as `cv/` and `llm/`: importing `demand` or `schemas` does not load SQLAlchemy |
 
-## Flujo
+## Flow
 
 ```
 role + location? + work_mode? + skills?
  1. MarketCriteria                          (schemas.py)
  2. job_search.search_jobs(session, criteria)
-      ├─ filtra por ventana de 30 días
-      ├─ el título debe contener las palabras clave del rol
-      ├─ aplica filtros opcionales (ubicación, modalidad, skills)
-      └─ devuelve las ofertas (con sus skills) + cuántas coincidieron en total
- 3. demand.compute_skill_demand(ofertas)    cuenta skills sobre esas ofertas
+      ├─ filters by the 30-day window
+      ├─ the title must contain the role's keywords
+      ├─ applies the optional filters (location, work mode, skills)
+      └─ returns the postings (with their skills) + how many matched in total
+ 3. demand.compute_skill_demand(postings)   counts skills over those postings
  ──► MarketSlice
 ```
 
-La sesión de base de datos se inyecta en el constructor (`MarketService(session)`), igual que en los
-repositorios. El servicio solo hace consultas: no hace `commit` (la regla del proyecto es que el
-límite de la transacción lo maneja quien creó la sesión, ver `app/repositories/base.py`).
+The database session is injected in the constructor (`MarketService(session)`), same as in the
+repositories. The service only runs queries: it does not `commit` (the project rule is that the
+transaction boundary is managed by whoever created the session, see `app/repositories/base.py`).
 
-## Matching MVP por palabras clave (y sus límites)
+## MVP keyword matching (and its limits)
 
-Reglas actuales, todas dentro de `job_search.py`:
+Current rules, all inside `job_search.py`:
 
-- El rol se pasa a minúsculas y se parte en palabras ("Senior Backend Engineer" → `backend`, `engineer`).
-- **Palabras de nivel o relleno se ignoran** (`senior`, `sr`, `junior`, `jr`, `mid`, `lead`, `staff`,
-  `principal`, `and`, `of`, `the`, `a`): una oferta "Backend Engineer" sirve igual para quien busca
-  "Senior Backend Engineer". Si el rol tiene *solo* esas palabras (ej. "Senior"), se usan igual para
-  no terminar pidiendo nada.
-- **Todas** las palabras restantes deben aparecer en el título (AND), sin importar mayúsculas
-  (`ILIKE '%palabra%'`). Los caracteres comodín (`%`, `_`) que escriba el usuario se escapan.
-- Si el rol no tiene ninguna palabra útil (solo símbolos), el resultado es vacío; nunca "todas las ofertas".
-- Filtros opcionales, siempre combinados con AND:
-  - `location`: el texto aparece dentro de `Job.location` (es texto libre: "Remote - Americas",
+- The role is lowercased and split into words ("Senior Backend Engineer" → `backend`, `engineer`).
+- **Level or filler words are ignored** (`senior`, `sr`, `junior`, `jr`, `mid`, `lead`, `staff`,
+  `principal`, `and`, `of`, `the`, `a`): a "Backend Engineer" posting works just as well for someone looking for
+  "Senior Backend Engineer". If the role has *only* those words (e.g. "Senior"), they are used anyway so
+  we don't end up asking for nothing.
+- **All** remaining words must appear in the title (AND), case-insensitively
+  (`ILIKE '%word%'`). Wildcard characters (`%`, `_`) typed by the user are escaped.
+- If the role has no useful word (symbols only), the result is empty; never "all the postings".
+- Optional filters, always combined with AND:
+  - `location`: the text appears within `Job.location` (it is free text: "Remote - Americas",
     "Buenos Aires, Argentina").
-  - `work_mode`: igual a `remote`, `hybrid` u `onsite` (sin importar mayúsculas).
-  - `skills`: la oferta tiene **al menos una** de esas skills. El modelo tiene `JobSkill.is_required`,
-    pero la ingesta hoy nunca lo marca, así que "tiene la skill" significa "está vinculada a la oferta".
-- Se devuelven hasta 1000 ofertas, ordenadas por `posted_at` descendente (las que no tienen `posted_at`
-  van al final) y, si empatan, por `id`. **No** se ordenan por `last_seen_at`. `total_count` siempre dice
-  cuántas coincidieron en total; si es mayor que las devueltas, las estadísticas se calculan sobre las
-  devueltas (`sample_size`).
-- Límites de entrada (`MarketCriteria`): `role`, `location` y `work_mode` hasta 200 caracteres; hasta 50
-  skills de hasta 100 caracteres cada una; del rol se usan como máximo las primeras 10 palabras útiles.
-  Los textos se recortan (`strip`): `location`, `work_mode` o skills en blanco equivalen a "sin filtro" y
-  un `role` en blanco es inválido. Los errores de validación no repiten el texto recibido.
-- **Si se pasa un filtro de `skills`, la demanda es condicional a ese filtro.** Todas las ofertas
-  devueltas tienen al menos una de esas skills, así que las skills del filtro aparecen cerca del 100 %
-  por construcción. Quien consuma `demand` debe saberlo: no es la demanda general del rol.
+  - `work_mode`: equal to `remote`, `hybrid` or `onsite` (case-insensitive).
+  - `skills`: the posting has **at least one** of those skills. The model has `JobSkill.is_required`,
+    but ingestion never sets it today, so "has the skill" means "is linked to the posting".
+- Up to 1000 postings are returned, ordered by `posted_at` descending (those without `posted_at`
+  go last) and, on ties, by `id`. They are **not** ordered by `last_seen_at`. `total_count` always says
+  how many matched in total; if it is greater than those returned, the statistics are computed over the
+  returned ones (`sample_size`).
+- Input limits (`MarketCriteria`): `role`, `location` and `work_mode` up to 200 characters; up to 50
+  skills of up to 100 characters each; at most the first 10 useful words of the role are used.
+  Texts are trimmed (`strip`): a blank `location`, `work_mode` or skills mean "no filter" and
+  a blank `role` is invalid. Validation errors do not echo the received text.
+- **If a `skills` filter is passed, the demand is conditional on that filter.** All returned
+  postings have at least one of those skills, so the filter's skills show up near 100%
+  by construction. Whoever consumes `demand` must know this: it is not the role's overall demand.
 
-**Límites conocidos** (esto es lo que más importa saber):
+**Known limits** (this is the most important part to know):
 
-- **No hay matching semántico.** "Desarrollador Backend" **no** encuentra "Backend Engineer", ni
-  "Software Engineer (Python)" encuentra "Backend Developer". Es solo texto. La búsqueda semántica
-  con embeddings está planificada en la subfase 14.B.2 (issue #8).
-- Como es búsqueda por subtexto, palabras muy cortas dan falsos positivos (`go` aparece en
-  "Google" o "Mongo"), y "engineer" también coincide con "Engineering".
-- Los sinónimos y traducciones no se reconocen.
-- `.NET` se parte como `net` (se descarta el punto inicial), y `net` puede coincidir con títulos que
-  no tienen nada que ver (`Internet`, `Network`).
-- Los vínculos de skills ignoran `JobSkill.confidence` y `JobSkill.source`: todos cuentan igual.
+- **There is no semantic matching.** "Desarrollador Backend" does **not** find "Backend Engineer", nor does
+  "Software Engineer (Python)" find "Backend Developer". It is text only. Semantic search
+  with embeddings is planned for subphase 14.B.2 (issue #8).
+- Since it is substring search, very short words give false positives (`go` appears in
+  "Google" or "Mongo"), and "engineer" also matches "Engineering".
+- Synonyms and translations are not recognized.
+- `.NET` is split as `net` (the leading dot is dropped), and `net` can match titles that
+  have nothing to do with it (`Internet`, `Network`).
+- Skill links ignore `JobSkill.confidence` and `JobSkill.source`: they all count the same.
 
-**Por qué todo esto está aislado en `job_search.py`:** cuando llegue la búsqueda por embeddings, se
-reemplaza ese archivo y nada más. Su contrato es: `search_jobs(session, criteria, as_of=None)` →
-`JobSearchResult` (lista de `MatchedJob` + `total_count`). Ni `service.py`, ni `demand.py`, ni los
-schemas saben que hoy se usan palabras clave.
+**Why all of this is isolated in `job_search.py`:** when embeddings-based search arrives, that
+file gets replaced and nothing else. Its contract is: `search_jobs(session, criteria, as_of=None)` →
+`JobSearchResult` (list of `MatchedJob` + `total_count`). Neither `service.py`, nor `demand.py`, nor the
+schemas know that keywords are used today.
 
-## Ventana de 30 días
+## 30-day window
 
-Solo cuentan las ofertas con `Job.last_seen_at >= corte`, donde el corte es la medianoche UTC de hoy
-menos 30 días. Es la misma regla (y la misma constante `DEFAULT_RECENCY_DAYS`) que usa
-`app/ingestion/snapshots/manager.py`, así este recorte y los snapshots diarios cuentan las mismas
-ofertas. `last_seen_at` es la última vez que la ingesta vio la oferta en la API; si una oferta
-desaparece, a los 30 días deja de contar y no infla las estadísticas para siempre. El resultado trae
-`since` (el corte usado) y `recency_days` (lo informa `search_jobs`, no el servicio) para que se sepa de
-qué período hablan los números.
+Only postings with `Job.last_seen_at >= cutoff` count, where the cutoff is today's UTC midnight
+minus 30 days. It is the same rule (and the same `DEFAULT_RECENCY_DAYS` constant) used by
+`app/ingestion/snapshots/manager.py`, so this slice and the daily snapshots count the same
+postings. `last_seen_at` is the last time ingestion saw the posting in the API; if a posting
+disappears, after 30 days it stops counting and doesn't inflate the statistics forever. The result carries
+`since` (the cutoff used) and `recency_days` (reported by `search_jobs`, not the service) so it is known what
+period the numbers refer to.
 
-**`as_of` solo mueve el corte de la ventana; NO es una foto histórica.** Con `as_of` en el pasado se
-calcula el corte de esa fecha, pero se siguen viendo ofertas cuyo `last_seen_at` es posterior a `as_of`
-(la tabla guarda solo el último estado de cada oferta). Para historia real están los snapshots.
+**`as_of` only moves the window's cutoff; it is NOT a historical snapshot.** With `as_of` in the past, the
+cutoff for that date is computed, but postings whose `last_seen_at` is later than `as_of` are still visible
+(the table stores only the latest state of each posting). For real history there are the snapshots.
 
-## Demanda de skills
+## Skill demand
 
-Para cada skill: cuántas de las ofertas encontradas la piden (`job_count`) y qué fracción es
-(`frequency`, entre 0 y 1). Una skill repetida dentro de una misma oferta cuenta una sola vez. El
-orden es siempre el mismo: mayor frecuencia primero, y si empatan, por nombre.
+For each skill: how many of the found postings ask for it (`job_count`) and what fraction that is
+(`frequency`, between 0 and 1). A skill repeated within a single posting counts only once. The
+order is always the same: highest frequency first, and on ties, by name.
 
-**Por qué cada número viaja con su tamaño de muestra (`sample_size`):** "el 80 % de las ofertas pide
-Python" significa cosas muy distintas si son 5 ofertas o 500. Sin el tamaño de la muestra un
-porcentaje parece un hecho cuando puede ser ruido. Por eso `SkillDemand` y `MarketSlice` siempre
-incluyen `sample_size`, y la capa que muestre los resultados puede avisar cuando la muestra es chica.
-Si no hay ofertas, `sample_size` es 0 y la lista de skills queda vacía (sin dividir por cero).
+**Why each number travels with its sample size (`sample_size`):** "80% of the postings ask for
+Python" means very different things with 5 postings versus 500. Without the sample size a
+percentage looks like a fact when it may be noise. That's why `SkillDemand` and `MarketSlice` always
+include `sample_size`, and the layer that displays the results can warn when the sample is small.
+If there are no postings, `sample_size` is 0 and the skill list stays empty (no division by zero).
