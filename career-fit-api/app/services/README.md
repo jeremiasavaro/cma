@@ -21,7 +21,8 @@ Current status:
 | `llm/` — LLM client (Groq), retries, response parsing, errors, prompts | Implemented | [llm/README.md](llm/README.md) |
 | `cv/` — profile extraction from a CV and skill normalization | Implemented | [cv/README.md](cv/README.md) |
 | `matching/` — fit score (`current`/`potential`) and skill gap list, pure and I/O-free | Implemented | [matching/README.md](matching/README.md) |
-| `salary/`, `recommendations/` | Pending | see below |
+| `salary/` — percentile pay estimate (p25/median/p75) for a market slice | Implemented | [salary/README.md](salary/README.md) |
+| `recommendations/` | Pending | see below |
 | `market/` — market slice: recent postings and skill demand for a role | Implemented | [market/README.md](market/README.md) |
 
 Flow already available: **CV (text) → prompt → Groq → validated JSON → `UserProfile`**.
@@ -42,11 +43,11 @@ Identifies which skills are missing and prioritizes by demand × impact × salar
 - Input: Profile, target role
 - Output: list[SkillGap]
 
-### SalaryEstimator
-Estimates salary using market percentiles or ML models.
-- Input: Profile, target role, location
-- Output: SalaryEstimate (p25, p50, p75)
-- Data: MarketSnapshot + SalaryObservation
+### SalaryEstimator (covered by `salary/`, see [salary/README.md](salary/README.md))
+Estimates salary from the market slice's observed salaries.
+- Input: MarketSlice (14.B)
+- Output: SalaryEstimate (p25, median, p75, confidence) or None without data
+- Data: SalaryObservation
 
 ### RecommendationEngine
 Generates unlocked opportunities and career paths.
